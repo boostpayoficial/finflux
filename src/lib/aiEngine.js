@@ -10,8 +10,6 @@
  */
 import { createWorker } from 'tesseract.js';
 import {
-  guessCategory,
-  guessPaymentMethod,
   parseReceiptOrStatementDeterministic,
   reconcileReceiptAmount,
 } from './receiptParser.js';
@@ -200,11 +198,53 @@ async function classifyCategoryWithLLM(textSample, type = 'expense') {
 }
 
 /**
+ * Extracts the receipt TOTAL amount using the local LLM inside the Web Worker
+ * (runs with maxNewTokens: 16 for a fast, non-blocking answer).
+ */
+async function extractTotalWithLLM(ocrText, fallbackAmount) {
+  if (!workerReady || !ocrText) return null;
+  const currencyMeta = getCurrencyMeta(getActiveCurrency());
+  // Focus on the bottom section of the receipt where totals & payment live
+  const tail = ocrText.length > 1400 ? ocrText.slice(-1400) : ocrText;
+
+  try {
+    const reply = await callWorker(
+      'generate',
+      {
+        messages: [
+          {
+            role: 'system',
+            content: `Extraia APENAS o VALOR TOTAL FINAL PAGO desta nota fiscal/comprovante (NUNCA o preço de um item individual, troco ou quantidade de itens). Moeda: ${currencyMeta.code}. Responda SOMENTE o número decimal com ponto (ex: 76.00 ou 124.28 ou 39.65). Sem texto extra.`,
+          },
+          {
+            role: 'user',
+            content: tail,
+          },
+        ],
+        maxNewTokens: 16,
+        doSample: false,
+        temperature: 0.0,
+      },
+      15000
+    );
+
+    const match = String(reply || '').match(/(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+[.,]\d{2}|\d{3,6})/);
+    if (!match) return null;
+    const reconciled = reconcileReceiptAmount(match[1], fallbackAmount, ocrText);
+    return reconciled > 0 ? reconciled : null;
+  } catch (err) {
+    console.warn('[AI Total] Fallback:', err);
+    return null;
+  }
+}
+
+/**
  * Fast, non-blocking receipt/statement analyzer:
  * 1. Runs OCR on the receipt image (1800px grayscale, PSM 6).
- * 2. Extracts establishment, total amount, date, time and payment via OCR-tolerant parser.
- * 3. Always classifies the category using the LOCAL LLM inside the Web Worker
- *    (zero hardcoded keyword guessing when the LLM is ready!).
+ * 2. Extracts establishment, initial total, date, time and payment via OCR-tolerant parser.
+ * 3. Uses the LOCAL LLM inside the Web Worker for BOTH:
+ *    - Total final value (never confusing item prices with the receipt total!)
+ *    - Category classification based on the actual receipt contents.
  */
 export async function analyzeReceiptImage(imageFile, onStage) {
   const ocrText = await runImageOCR(imageFile, onStage);
@@ -212,13 +252,18 @@ export async function analyzeReceiptImage(imageFile, onStage) {
     throw new Error('Não foi possível ler texto nítido na imagem. Tente uma foto mais iluminada e focada.');
   }
 
-  onStage?.('Extraindo valores e dados...');
+  onStage?.('Extraindo dados da nota...');
   const items = parseReceiptOrStatementDeterministic(ocrText);
 
-  // Use local LLM inside Web Worker to classify category from the actual receipt text
   if (workerReady && items.length > 0) {
-    onStage?.('Classificando categoria com IA local...');
     if (items.length === 1) {
+      onStage?.('Analisando valor total com IA local...');
+      const llmTotal = await extractTotalWithLLM(ocrText, items[0].amount);
+      if (llmTotal && llmTotal > 0) {
+        items[0].amount = llmTotal;
+      }
+
+      onStage?.('Classificando categoria com IA local...');
       const llmCat = await classifyCategoryWithLLM(ocrText, items[0].type);
       if (llmCat) {
         items[0].category = llmCat;
@@ -227,7 +272,7 @@ export async function analyzeReceiptImage(imageFile, onStage) {
         }
       }
     } else {
-      // Classify up to 8 unique statement rows via LLM without blocking UI
+      onStage?.('Classificando lançamentos com IA local...');
       const maxClassify = Math.min(items.length, 8);
       for (let i = 0; i < maxClassify; i++) {
         const llmCat = await classifyCategoryWithLLM(items[i].title, items[i].type);
@@ -236,84 +281,7 @@ export async function analyzeReceiptImage(imageFile, onStage) {
     }
   }
 
-  // If deterministic parser couldn't get a valid amount, ask local LLM worker to refine
-  const needsAmountFallback = items.length === 0 || items.every((i) => !i.amount || i.amount <= 0);
-  if (!needsAmountFallback || !workerReady) {
-    return { ocrText, items };
-  }
-
-  onStage?.('Refinando valor com IA local...');
-  try {
-    const llmText =
-      ocrText.length > 1800
-        ? `${ocrText.slice(0, 700)}\n...\n${ocrText.slice(-1100)}`
-        : ocrText;
-
-    const currencyMeta = getCurrencyMeta(getActiveCurrency());
-    const rawReply = await callWorker(
-      'generate',
-      {
-        messages: [
-          {
-            role: 'system',
-            content:
-              `Extrator financeiro. Moeda padrão da conta: ${currencyMeta.label} (${currencyMeta.code} / ${currencyMeta.symbol}). Responda SOMENTE um array JSON: [{"type":"expense","title":"nome","amount":39.65,"category":"Mercado","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"debit"}]. Valores sempre com ponto decimal (ex: 39.65, nunca 3965).`,
-          },
-          {
-            role: 'user',
-            content: llmText,
-          },
-        ],
-        maxNewTokens: 120,
-        doSample: false,
-        temperature: 0.0,
-      },
-      25000
-    );
-
-    const jsonMatch = rawReply.match(/\[[\s\S]*\]/);
-    if (jsonMatch) {
-      const parsed = JSON.parse(jsonMatch[0]);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const cleaned = parsed
-          .map((item, idx) => {
-            const type = item.type === 'income' ? 'income' : 'expense';
-            const fbItem = items[idx] || items[0];
-            const title = String(item.title || '').trim() || fbItem?.title || 'Despesa';
-            const amount =
-              parsed.length === 1
-                ? reconcileReceiptAmount(item.amount, fbItem?.amount, ocrText)
-                : reconcileReceiptAmount(item.amount, 0, ocrText);
-            if (!amount || amount <= 0) return null;
-            return {
-              type,
-              title: title.slice(0, 60),
-              amount: Number(amount.toFixed(2)),
-              category: item.category || fbItem?.category || guessCategory(`${title} ${ocrText}`, type),
-              date: /^\d{4}-\d{2}-\d{2}$/.test(String(item.date || ''))
-                ? item.date
-                : fbItem?.date,
-              time: /^\d{2}:\d{2}/.test(String(item.time || ''))
-                ? String(item.time).slice(0, 5)
-                : fbItem?.time || '',
-              payment_method: ['pix', 'credit', 'debit', 'cash', 'transfer', 'boleto', 'other'].includes(item.payment_method)
-                ? item.payment_method
-                : guessPaymentMethod(ocrText),
-              source: parsed.length > 1 ? 'statement_ai' : 'receipt_ai',
-              notes: parsed.length > 1 ? 'Extraído de extrato via IA local' : 'Extraído de comprovante via IA local',
-            };
-          })
-          .filter(Boolean);
-
-        if (cleaned.length > 0) {
-          return { ocrText, items: cleaned };
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('[AI] Fallback determinístico mantido:', err);
-  }
-
+  // If still no valid amount, return immediately (UI lets user edit manually)
   return { ocrText, items };
 }
 
