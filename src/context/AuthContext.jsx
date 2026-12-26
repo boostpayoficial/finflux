@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { apiRequest, clearUserBrowserState } from '../lib/api.js';
+import { setActiveCurrency } from '../lib/format.js';
 
 const AuthContext = createContext(null);
 
@@ -11,9 +12,12 @@ export function AuthProvider({ children }) {
   const refreshMe = useCallback(async () => {
     try {
       const data = await apiRequest('/api/auth/me');
-      setUser(data.user || null);
+      const u = data.user || null;
+      setActiveCurrency(u?.currency || 'BRL');
+      setUser(u);
       setAuthError('');
     } catch (err) {
+      setActiveCurrency('BRL');
       setUser(null);
       if (err.status === 403 && err.message) {
         setAuthError(err.message);
@@ -29,8 +33,14 @@ export function AuthProvider({ children }) {
 
   const completeLogin = useCallback((loggedUser) => {
     clearUserBrowserState();
+    setActiveCurrency(loggedUser?.currency || 'BRL');
     setUser(loggedUser);
     setAuthError('');
+  }, []);
+
+  const updateUserState = useCallback((updatedUser) => {
+    setActiveCurrency(updatedUser?.currency || 'BRL');
+    setUser(updatedUser);
   }, []);
 
   const logout = useCallback(async () => {
@@ -40,11 +50,12 @@ export function AuthProvider({ children }) {
       // Ignore network errors on logout
     }
     clearUserBrowserState();
+    setActiveCurrency('BRL');
     setUser(null);
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, authError, completeLogin, logout, refreshMe }}>
+    <AuthContext.Provider value={{ user, loading, authError, completeLogin, updateUserState, logout, refreshMe }}>
       {children}
     </AuthContext.Provider>
   );

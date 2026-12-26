@@ -1,9 +1,38 @@
-export function formatBRL(value) {
+export const CURRENCIES = {
+  BRL: { code: 'BRL', symbol: 'R$', locale: 'pt-BR', label: 'Real (R$)', short: 'R$ BRL' },
+  USD: { code: 'USD', symbol: '$', locale: 'en-US', label: 'Dólar ($)', short: '$ USD' },
+  EUR: { code: 'EUR', symbol: '€', locale: 'pt-PT', label: 'Euro (€)', short: '€ EUR' },
+};
+
+let activeCurrencyCode = 'BRL';
+
+export function setActiveCurrency(code) {
+  const normalized = String(code || 'BRL').toUpperCase();
+  activeCurrencyCode = CURRENCIES[normalized] ? normalized : 'BRL';
+  return activeCurrencyCode;
+}
+
+export function getActiveCurrency() {
+  return activeCurrencyCode;
+}
+
+export function getCurrencyMeta(code = activeCurrencyCode) {
+  const normalized = String(code || 'BRL').toUpperCase();
+  return CURRENCIES[normalized] || CURRENCIES.BRL;
+}
+
+export function formatMoney(value, currencyCode = activeCurrencyCode) {
   const num = Number(value) || 0;
-  return new Intl.NumberFormat('pt-BR', {
+  const meta = getCurrencyMeta(currencyCode);
+  return new Intl.NumberFormat(meta.locale, {
     style: 'currency',
-    currency: 'BRL',
+    currency: meta.code,
   }).format(num);
+}
+
+// Legacy alias: automatically formats in the account's active currency
+export function formatBRL(value, currencyCode = activeCurrencyCode) {
+  return formatMoney(value, currencyCode);
 }
 
 export function formatShortDate(dateStr) {

@@ -13,6 +13,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { useAI } from '../context/AIContext.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import { analyzeReceiptImage, analyzeStatementPDF } from '../lib/aiEngine.js';
 import { apiRequest } from '../lib/api.js';
 import {
@@ -21,9 +22,14 @@ import {
   PAYMENT_METHODS,
   formatBRL,
   formatBytes,
+  getCurrencyMeta,
 } from '../lib/format.js';
+import CurrencyInput from './CurrencyInput.jsx';
 
 export default function ScanModal({ isOpen, onClose, onSaved }) {
+  const { user } = useAuth();
+  const currency = user?.currency || 'BRL';
+  const currencyMeta = getCurrencyMeta(currency);
   const { isReady, status, progress, loaded, total, stage, error: aiError, retry } = useAI();
   const fileInputRef = useRef(null);
 
@@ -400,13 +406,11 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
 
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <label className="text-[10px] text-slate-400 mb-0.5 block">Valor (R$)</label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
+                          <label className="text-[10px] text-slate-400 mb-0.5 block">Valor ({currencyMeta.symbol})</label>
+                          <CurrencyInput
                             value={item.amount}
-                            onChange={(e) => updateItem(idx, 'amount', e.target.value)}
+                            onChange={(val) => updateItem(idx, 'amount', val)}
+                            currency={currency}
                             className="w-full bg-slate-950 border border-slate-700/70 rounded-xl px-3 py-2 text-xs text-white font-semibold tabular-nums outline-none focus:border-emerald-500"
                           />
                         </div>

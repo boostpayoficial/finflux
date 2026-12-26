@@ -173,6 +173,7 @@ function AuthenticatedApp() {
           onClose={() => setProfileOpen(false)}
           onGoToAdmin={() => setActiveTab('admin')}
           onGoToSummary={() => setActiveTab('summary')}
+          onProfileUpdated={triggerRefresh}
         />
       </div>
     </AIProvider>

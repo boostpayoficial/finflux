@@ -15,7 +15,7 @@ import {
   parseReceiptOrStatementDeterministic,
   reconcileReceiptAmount,
 } from './receiptParser.js';
-import { formatBRL, formatShortDate } from './format.js';
+import { formatBRL, formatShortDate, getActiveCurrency, getCurrencyMeta } from './format.js';
 
 export const MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
 
@@ -192,6 +192,7 @@ export async function analyzeReceiptImage(imageFile, onStage) {
         ? `${ocrText.slice(0, 700)}\n...\n${ocrText.slice(-1100)}`
         : ocrText;
 
+    const currencyMeta = getCurrencyMeta(getActiveCurrency());
     const rawReply = await callWorker(
       'generate',
       {
@@ -199,7 +200,7 @@ export async function analyzeReceiptImage(imageFile, onStage) {
           {
             role: 'system',
             content:
-              'Extrator financeiro brasileiro. Responda SOMENTE um array JSON: [{"type":"expense","title":"nome","amount":39.65,"category":"Mercado","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"debit"}]. Valores usam ponto decimal (39,65 -> 39.65).',
+              `Extrator financeiro. Moeda padrão da conta: ${currencyMeta.label} (${currencyMeta.code} / ${currencyMeta.symbol}). Responda SOMENTE um array JSON: [{"type":"expense","title":"nome","amount":39.65,"category":"Mercado","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"debit"}]. Valores sempre com ponto decimal (ex: 39.65, nunca 3965).`,
           },
           {
             role: 'user',
@@ -334,6 +335,7 @@ export async function generateFinancialSummary(stats, periodLabel) {
 
   let aiCommentary = '';
   if (workerReady) {
+    const currencyMeta = getCurrencyMeta(getActiveCurrency());
     try {
       aiCommentary = await callWorker(
         'generate',
@@ -342,11 +344,11 @@ export async function generateFinancialSummary(stats, periodLabel) {
             {
               role: 'system',
               content:
-                'Consultor financeiro pessoal brasileiro. Responda em português em 2 parágrafos curtos com 2 dicas práticas, sem repetir tabelas.',
+                `Consultor financeiro pessoal. A moeda da conta do usuário é ${currencyMeta.label} (${currencyMeta.code}). Responda em português em 2 parágrafos curtos com 2 dicas práticas, sem repetir tabelas.`,
             },
             {
               role: 'user',
-              content: `Período: ${periodLabel} (${days} dias). Entradas: ${formatBRL(totalIncome)}. Saídas: ${formatBRL(totalExpense)}. Saldo: ${formatBRL(balance)}. Economia: ${savingsRate}%. Média diária: ${formatBRL(dailyAverageExpense)}. Top categorias: ${topCategories.slice(0, 3).map((c) => `${c.category} ${c.percent}%`).join(', ') || 'nenhuma'}.`,
+              content: `Período: ${periodLabel} (${days} dias). Moeda: ${currencyMeta.code}. Entradas: ${formatBRL(totalIncome)}. Saídas: ${formatBRL(totalExpense)}. Saldo: ${formatBRL(balance)}. Economia: ${savingsRate}%. Média diária: ${formatBRL(dailyAverageExpense)}. Top categorias: ${topCategories.slice(0, 3).map((c) => `${c.category} ${c.percent}%`).join(', ') || 'nenhuma'}.`,
             },
           ],
           maxNewTokens: 130,

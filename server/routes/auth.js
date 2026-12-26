@@ -156,4 +156,31 @@ router.get('/me', (req, res) => {
   });
 });
 
+// Update current user's profile (name, phone, default currency)
+router.put('/profile', (req, res) => {
+  const user = getSessionUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'Não autenticado.' });
+  }
+
+  const name = req.body?.name !== undefined ? String(req.body.name).trim() || user.name : user.name;
+  const phone = req.body?.phone !== undefined ? String(req.body.phone).trim() : user.phone;
+  const allowedCurrencies = ['BRL', 'USD', 'EUR'];
+  const currency = allowedCurrencies.includes(String(req.body?.currency || '').toUpperCase())
+    ? String(req.body.currency).toUpperCase()
+    : (user.currency || 'BRL');
+
+  db.prepare(`
+    UPDATE users
+    SET name = ?, phone = ?, currency = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(name, phone, currency, user.id);
+
+  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+  return res.json({
+    ok: true,
+    user: sanitizePublicUser(updated),
+  });
+});
+
 export default router;

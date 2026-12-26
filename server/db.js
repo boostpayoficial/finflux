@@ -27,6 +27,7 @@ export function initDatabase() {
       external_id TEXT NOT NULL DEFAULT '',
       password_hash TEXT,
       role TEXT NOT NULL DEFAULT 'user',
+      currency TEXT NOT NULL DEFAULT 'BRL',
       plan_name TEXT NOT NULL DEFAULT 'Plano Pro',
       plan_sku TEXT NOT NULL DEFAULT '',
       subscription_period TEXT NOT NULL DEFAULT 'lifetime',
@@ -97,6 +98,13 @@ export function initDatabase() {
     );
   `);
 
+  // Safe migration for existing SQLite databases created before currency column
+  try {
+    db.exec("ALTER TABLE users ADD COLUMN currency TEXT NOT NULL DEFAULT 'BRL';");
+  } catch {
+    // Column already exists
+  }
+
   // Clean expired sessions on startup
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(new Date().toISOString());
 
@@ -161,6 +169,7 @@ export function sanitizePublicUser(row) {
     email: row.email,
     phone: row.phone,
     role: row.role,
+    currency: ['BRL', 'USD', 'EUR'].includes(row.currency) ? row.currency : 'BRL',
     plan_name: row.plan_name,
     plan_sku: row.plan_sku,
     subscription_period: row.subscription_period,

@@ -47,13 +47,13 @@ export function parseBRNumber(raw) {
   if (!raw) return 0;
   // Normalize OCR spaces between digits and decimal separator (e.g. "39 , 65" or "39 65")
   let s = String(raw)
-    .replace(/R\$/gi, '')
+    .replace(/US\$|R\$|EUR|USD|BRL|[€$£]/gi, '')
     .replace(/(\d)\s*([.,])\s*(\d{2})\b/g, '$1$2$3')
     .replace(/\s+/g, '')
     .trim();
   s = s.replace(/[^\d.,-]/g, '');
   if (!s) return 0;
-  // Format 1.234,56 -> 1234.56
+  // Format 1.234,56 -> 1234.56  OR  1,234.56 -> 1234.56
   if (s.includes(',') && s.includes('.')) {
     if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
       s = s.replace(/\./g, '').replace(',', '.');
@@ -61,7 +61,12 @@ export function parseBRNumber(raw) {
       s = s.replace(/,/g, '');
     }
   } else if (s.includes(',')) {
-    s = s.replace(',', '.');
+    // Distinguish EU/BR decimal (39,65) from US thousands (1,234)
+    if (/,\d{3}$/.test(s)) {
+      s = s.replace(/,/g, '');
+    } else {
+      s = s.replace(',', '.');
+    }
   }
   const num = Number.parseFloat(s);
   return Number.isFinite(num) ? Math.abs(num) : 0;

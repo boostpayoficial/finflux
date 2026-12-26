@@ -5,8 +5,11 @@ import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
+  getCurrencyMeta,
   getTodayStr,
 } from '../lib/format.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import CurrencyInput from './CurrencyInput.jsx';
 
 export default function ManualEntryModal({
   isOpen,
@@ -15,9 +18,13 @@ export default function ManualEntryModal({
   onClose,
   onSaved,
 }) {
+  const { user } = useAuth();
+  const currency = user?.currency || 'BRL';
+  const currencyMeta = getCurrencyMeta(currency);
+
   const [type, setType] = useState(initialType);
   const [title, setTitle] = useState('');
-  const [amount, setAmount] = useState('');
+  const [amount, setAmount] = useState(0);
   const [category, setCategory] = useState('Alimentação');
   const [date, setDate] = useState(getTodayStr());
   const [time, setTime] = useState('');
@@ -32,7 +39,7 @@ export default function ManualEntryModal({
     if (editingTransaction) {
       setType(editingTransaction.type);
       setTitle(editingTransaction.title || '');
-      setAmount(String(editingTransaction.amount || ''));
+      setAmount(Number(editingTransaction.amount) || 0);
       setCategory(editingTransaction.category || (editingTransaction.type === 'income' ? 'Salário' : 'Outros'));
       setDate(editingTransaction.date || getTodayStr());
       setTime(editingTransaction.time || '');
@@ -42,7 +49,7 @@ export default function ManualEntryModal({
       const nextType = initialType === 'income' ? 'income' : 'expense';
       setType(nextType);
       setTitle('');
-      setAmount('');
+      setAmount(0);
       setCategory(nextType === 'income' ? 'Salário' : 'Alimentação');
       setDate(getTodayStr());
       setTime(new Date().toTimeString().slice(0, 5));
@@ -163,16 +170,13 @@ export default function ManualEntryModal({
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
-            <label className="text-xs text-slate-400 mb-1 block">Valor (R$)</label>
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              required
-              autoFocus
+            <label className="text-xs text-slate-400 mb-1 block">Valor ({currencyMeta.symbol})</label>
+            <CurrencyInput
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="0,00"
+              onChange={setAmount}
+              currency={currency}
+              autoFocus
+              required
               className="w-full bg-slate-950 border border-slate-700/80 focus:border-emerald-500 rounded-2xl px-4 py-3 text-xl font-bold text-white tabular-nums outline-none"
             />
           </div>
