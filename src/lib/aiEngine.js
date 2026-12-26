@@ -1,28 +1,45 @@
 /**
- * Client-side Local AI Engine (Zero UI Freeze Architecture):
- * 1. Image preprocessing: downscales high-MP camera photos to max 1280px + grayscale
- *    before OCR (4-5x faster, drastically lower RAM, better thermal receipt accuracy).
- * 2. OCR via Tesseract.js (runs in its own WebWorker WASM, por+eng).
- * 3. Fast deterministic Brazilian parser runs FIRST for instant receipt/statement extraction.
- * 4. Local LLM (onnx-community/Qwen2.5-0.5B-Instruct, q4) runs exclusively inside a
- *    dedicated Web Worker (`aiWorker.js`) with WASM threads capped at max 2 so the browser
- *    and OS NEVER freeze on desktops or budget mobile phones!
+ * Client-side Local AI Engine (100% LLM-First, Zero UI Freeze Architecture):
+ * 1. Image preprocessing: 1800px plain grayscale (crisp thermal receipt text).
+ * 2. OCR via Tesseract.js (por+eng, PSM 6) OR native PDF text extraction (pdfjs-dist).
+ * 3. EVERY extracted document (single receipt, bank statement screenshot, or PDF statement)
+ *    is processed by the local LLM (`onnx-community/Qwen2.5-0.5B-Instruct`, q4) inside a
+ *    dedicated Web Worker (`aiWorker.js`, threads capped at max 2) to determine:
+ *    - type (expense | income)
+ *    - title (clean establishment / description)
+ *    - amount (final total paid / transaction value, cents preserved)
+ *    - category (strictly from the app's allowed categories)
+ *    - date (YYYY-MM-DD) & time (HH:MM)
+ *    - payment_method (pix | credit | debit | cash | transfer | boleto | other)
+ * 4. Minimal deterministic validation is kept ONLY for format safety (e.g. "3965" -> "39.65",
+ *    valid ISO dates, valid enum values) and timeout fallback if the worker fails.
  */
 import { createWorker } from 'tesseract.js';
 import {
+  parseBRNumber,
   parseReceiptOrStatementDeterministic,
   reconcileReceiptAmount,
 } from './receiptParser.js';
-import { formatBRL, formatShortDate, getActiveCurrency, getCurrencyMeta, EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './format.js';
+import {
+  EXPENSE_CATEGORIES,
+  INCOME_CATEGORIES,
+  formatBRL,
+  formatShortDate,
+  getActiveCurrency,
+  getCurrencyMeta,
+  getTodayStr,
+} from './format.js';
 
 export const MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
+
+const ALLOWED_PAYMENTS = ['pix', 'credit', 'debit', 'cash', 'transfer', 'boleto', 'other'];
 
 let worker = null;
 let workerReady = false;
 let initPromise = null;
 let msgCounter = 0;
 const pendingRequests = new Map();
-let progressListeners = new Set();
+const progressListeners = new Set();
 
 function getWorker() {
   if (!worker) {
@@ -76,9 +93,6 @@ function callWorker(type, payload, timeoutMs = 45000) {
   });
 }
 
-/**
- * Loads the local LLM inside a dedicated Web Worker (off main thread).
- */
 export async function initLocalLLM(onProgress) {
   if (onProgress) progressListeners.add(onProgress);
   if (workerReady) {
@@ -100,15 +114,10 @@ export async function initLocalLLM(onProgress) {
   return initPromise;
 }
 
-/**
- * Downscales large phone camera photos (12MP+) to max 1280px and boosts contrast
- * for faster, lighter, and more accurate OCR on thermal receipts.
- */
 async function preprocessImageForOCR(file) {
   if (typeof document === 'undefined' || !file) return file;
   try {
     const bitmap = await createImageBitmap(file);
-    // Keep 1800px max dimension so small thermal receipt fonts remain crisp for Tesseract
     const maxDim = 1800;
     const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
     const width = Math.max(1, Math.round(bitmap.width * scale));
@@ -120,7 +129,6 @@ async function preprocessImageForOCR(file) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return file;
 
-    // Plain grayscale preserves subtle thermal ink better than aggressive contrast clipping
     ctx.filter = 'grayscale(1)';
     ctx.drawImage(bitmap, 0, 0, width, height);
     bitmap.close?.();
@@ -132,9 +140,6 @@ async function preprocessImageForOCR(file) {
   }
 }
 
-/**
- * Extracts text from a receipt or bank statement image using Tesseract.js OCR (por+eng).
- */
 export async function runImageOCR(imageFileOrUrl, onStage) {
   onStage?.('Otimizando imagem...');
   const optimized = await preprocessImageForOCR(imageFileOrUrl);
@@ -151,7 +156,6 @@ export async function runImageOCR(imageFileOrUrl, onStage) {
   });
 
   try {
-    // PSM 6 (single uniform block) avoids scrambling receipt columns & background clutter
     await ocrWorker.setParameters({ tessedit_pageseg_mode: '6' });
     const { data } = await ocrWorker.recognize(optimized);
     return String(data?.text || '').trim();
@@ -160,52 +164,59 @@ export async function runImageOCR(imageFileOrUrl, onStage) {
   }
 }
 
-/**
- * Classifies a transaction category using the local LLM inside the Web Worker
- * (runs with maxNewTokens: 12 for ~1s non-blocking response).
- */
-async function classifyCategoryWithLLM(textSample, type = 'expense') {
-  if (!workerReady || !textSample) return null;
+function normalizeCategory(rawCat, type) {
   const allowed = (type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((c) => c.id);
-  try {
-    const reply = await callWorker(
-      'generate',
-      {
-        messages: [
-          {
-            role: 'system',
-            content: `Classifique a nota/comprovante em APENAS UMA destas categorias: ${allowed.join(', ')}. Responda SOMENTE o nome exato da categoria, sem ponto e sem explicação.`,
-          },
-          {
-            role: 'user',
-            content: textSample.slice(0, 800),
-          },
-        ],
-        maxNewTokens: 12,
-        doSample: false,
-        temperature: 0.0,
-      },
-      15000
-    );
+  const cleaned = String(rawCat || '').trim().toLowerCase();
+  const exact = allowed.find((c) => c.toLowerCase() === cleaned);
+  if (exact) return exact;
+  const partial = allowed.find((c) => cleaned.includes(c.toLowerCase()));
+  return partial || 'Outros';
+}
 
-    const cleaned = String(reply || '').trim().toLowerCase();
-    const match = allowed.find((cat) => cleaned.includes(cat.toLowerCase()));
-    return match || null;
-  } catch (err) {
-    console.warn('[AI Category] Fallback:', err);
-    return null;
+function normalizePayment(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (ALLOWED_PAYMENTS.includes(s)) return s;
+  if (/pix/i.test(s)) return 'pix';
+  if (/cr[eé]d|credit/i.test(s)) return 'credit';
+  if (/d[eé]b|debit/i.test(s)) return 'debit';
+  if (/dinh|cash/i.test(s)) return 'cash';
+  if (/boleto/i.test(s)) return 'boleto';
+  if (/transf|ted|doc/i.test(s)) return 'transfer';
+  return 'other';
+}
+
+function safeExtractJSON(text) {
+  if (!text) return null;
+  const arrayMatch = text.match(/\[[\s\S]*\]/);
+  if (arrayMatch) {
+    try {
+      return JSON.parse(arrayMatch[0]);
+    } catch {}
   }
+  const objMatch = text.match(/\{[\s\S]*\}/);
+  if (objMatch) {
+    try {
+      return JSON.parse(objMatch[0]);
+    } catch {}
+  }
+  return null;
 }
 
 /**
- * Extracts the receipt TOTAL amount using the local LLM inside the Web Worker
- * (runs with maxNewTokens: 16 for a fast, non-blocking answer).
+ * Full LLM extraction for a single receipt/invoice/comprovante inside the Web Worker.
+ * The LLM determines EVERY field from the raw OCR text.
  */
-async function extractTotalWithLLM(ocrText, fallbackAmount) {
+async function extractSingleReceiptWithLLM(ocrText, safetyFallback) {
   if (!workerReady || !ocrText) return null;
   const currencyMeta = getCurrencyMeta(getActiveCurrency());
-  // Focus on the bottom section of the receipt where totals & payment live
-  const tail = ocrText.length > 1400 ? ocrText.slice(-1400) : ocrText;
+  const expenseCats = EXPENSE_CATEGORIES.map((c) => c.id).join(', ');
+  const incomeCats = INCOME_CATEGORIES.map((c) => c.id).join(', ');
+
+  // Keep header (establishment/date) + tail (totals/payment/time) on long receipts
+  const llmText =
+    ocrText.length > 2000
+      ? `${ocrText.slice(0, 750)}\n...\n${ocrText.slice(-1250)}`
+      : ocrText;
 
   try {
     const reply = await callWorker(
@@ -214,37 +225,144 @@ async function extractTotalWithLLM(ocrText, fallbackAmount) {
         messages: [
           {
             role: 'system',
-            content: `Extraia APENAS o VALOR TOTAL FINAL PAGO desta nota fiscal/comprovante (NUNCA o preço de um item individual, troco ou quantidade de itens). Moeda: ${currencyMeta.code}. Responda SOMENTE o número decimal com ponto (ex: 76.00 ou 124.28 ou 39.65). Sem texto extra.`,
+            content: `Você é um extrator financeiro preciso. Analise o texto da nota fiscal ou comprovante e responda SOMENTE um objeto JSON válido com:
+{"type":"expense"|"income","title":"nome do estabelecimento (se cortado, use Compra em <categoria>)","amount":numero_decimal_total_final_pago,"category":"categoria exata","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}.
+REGRAS:
+- Moeda da conta: ${currencyMeta.label} (${currencyMeta.code}).
+- "amount" deve ser SEMPRE o VALOR TOTAL FINAL PAGO (NUNCA o preço de um item individual, troco ou qtd de itens). Use ponto decimal (ex: 39.65 e NUNCA 3965; 76.00; 124.28).
+- Categorias de expense: ${expenseCats}.
+- Categorias de income: ${incomeCats}.
+- Data atual de referência caso não conste na nota: ${getTodayStr()}.
+Responda SOMENTE o JSON.`,
           },
           {
             role: 'user',
-            content: tail,
+            content: llmText,
           },
         ],
-        maxNewTokens: 16,
+        maxNewTokens: 160,
         doSample: false,
         temperature: 0.0,
       },
-      15000
+      35000
     );
 
-    const match = String(reply || '').match(/(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+[.,]\d{2}|\d{3,6})/);
-    if (!match) return null;
-    const reconciled = reconcileReceiptAmount(match[1], fallbackAmount, ocrText);
-    return reconciled > 0 ? reconciled : null;
+    const parsed = safeExtractJSON(reply);
+    const obj = Array.isArray(parsed) ? parsed[0] : parsed;
+    if (!obj || typeof obj !== 'object') return null;
+
+    const type = obj.type === 'income' ? 'income' : 'expense';
+    const category = normalizeCategory(obj.category, type);
+    const amount = reconcileReceiptAmount(obj.amount, safetyFallback?.amount || 0, ocrText);
+    const rawTitle = String(obj.title || '').trim();
+    const title = rawTitle && rawTitle.length >= 2
+      ? rawTitle.slice(0, 65)
+      : safetyFallback?.title || `Compra em ${category}`;
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(obj.date || ''))
+      ? String(obj.date)
+      : safetyFallback?.date || getTodayStr();
+    const time = /^\d{2}:\d{2}/.test(String(obj.time || ''))
+      ? String(obj.time).slice(0, 5)
+      : safetyFallback?.time || '';
+    const payment_method = normalizePayment(obj.payment_method);
+
+    if (!amount || amount <= 0) return null;
+
+    return {
+      type,
+      title,
+      amount: Number(amount.toFixed(2)),
+      category,
+      date,
+      time,
+      payment_method,
+      source: 'receipt_ai',
+      notes: 'Extraído integralmente pela IA local',
+    };
   } catch (err) {
-    console.warn('[AI Total] Fallback:', err);
+    console.warn('[AI Receipt LLM] Fallback:', err);
     return null;
   }
 }
 
 /**
- * Fast, non-blocking receipt/statement analyzer:
- * 1. Runs OCR on the receipt image (1800px grayscale, PSM 6).
- * 2. Extracts establishment, initial total, date, time and payment via OCR-tolerant parser.
- * 3. Uses the LOCAL LLM inside the Web Worker for BOTH:
- *    - Total final value (never confusing item prices with the receipt total!)
- *    - Category classification based on the actual receipt contents.
+ * Classifies & cleans a batch of bank statement lines using the local LLM in the Web Worker.
+ */
+async function enrichBatchWithLLM(items, onStage) {
+  if (!workerReady || !items.length) return items;
+
+  const expenseCats = EXPENSE_CATEGORIES.map((c) => c.id).join(', ');
+  const incomeCats = INCOME_CATEGORIES.map((c) => c.id).join(', ');
+  const currencyMeta = getCurrencyMeta(getActiveCurrency());
+  const BATCH_SIZE = 10;
+  const enriched = [...items];
+
+  for (let start = 0; start < enriched.length; start += BATCH_SIZE) {
+    const end = Math.min(start + BATCH_SIZE, enriched.length);
+    onStage?.(`Analisando lançamentos com IA (${end}/${enriched.length})...`);
+
+    const batchPayload = enriched.slice(start, end).map((item, idx) => ({
+      i: idx,
+      t: item.type,
+      d: item.title,
+      v: item.amount,
+    }));
+
+    try {
+      const reply = await callWorker(
+        'generate',
+        {
+          messages: [
+            {
+              role: 'system',
+              content: `Analise cada lançamento bancário (moeda ${currencyMeta.code}) e responda SOMENTE um array JSON com o mesmo índice "i":
+[{"i":0,"type":"expense"|"income","title":"nome limpo","category":"categoria exata","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}].
+Categorias expense: ${expenseCats}.
+Categorias income: ${incomeCats}.
+Responda SOMENTE o JSON.`,
+            },
+            {
+              role: 'user',
+              content: JSON.stringify(batchPayload),
+            },
+          ],
+          maxNewTokens: 260,
+          doSample: false,
+          temperature: 0.0,
+        },
+        35000
+      );
+
+      const parsed = safeExtractJSON(reply);
+      if (Array.isArray(parsed)) {
+        for (const res of parsed) {
+          const localIdx = Number(res?.i);
+          if (!Number.isInteger(localIdx) || localIdx < 0 || start + localIdx >= end) continue;
+          const target = enriched[start + localIdx];
+          const nextType = res.type === 'income' ? 'income' : res.type === 'expense' ? 'expense' : target.type;
+          target.type = nextType;
+          if (res.title && String(res.title).trim().length >= 2) {
+            target.title = String(res.title).trim().slice(0, 65);
+          }
+          if (res.category) {
+            target.category = normalizeCategory(res.category, nextType);
+          }
+          if (res.payment_method) {
+            target.payment_method = normalizePayment(res.payment_method);
+          }
+          target.notes = 'Analisado pela IA local';
+        }
+      }
+    } catch (err) {
+      console.warn(`[AI Batch ${start}-${end}] Mantido fallback:`, err);
+    }
+  }
+
+  return enriched;
+}
+
+/**
+ * Full LLM-first receipt / bank statement image analyzer.
  */
 export async function analyzeReceiptImage(imageFile, onStage) {
   const ocrText = await runImageOCR(imageFile, onStage);
@@ -252,42 +370,33 @@ export async function analyzeReceiptImage(imageFile, onStage) {
     throw new Error('Não foi possível ler texto nítido na imagem. Tente uma foto mais iluminada e focada.');
   }
 
-  onStage?.('Extraindo dados da nota...');
-  const items = parseReceiptOrStatementDeterministic(ocrText);
+  const safetyItems = parseReceiptOrStatementDeterministic(ocrText);
 
-  if (workerReady && items.length > 0) {
-    if (items.length === 1) {
-      onStage?.('Analisando valor total com IA local...');
-      const llmTotal = await extractTotalWithLLM(ocrText, items[0].amount);
-      if (llmTotal && llmTotal > 0) {
-        items[0].amount = llmTotal;
-      }
-
-      onStage?.('Classificando categoria com IA local...');
-      const llmCat = await classifyCategoryWithLLM(ocrText, items[0].type);
-      if (llmCat) {
-        items[0].category = llmCat;
-        if (items[0].title.startsWith('Compra em ')) {
-          items[0].title = `Compra em ${llmCat}`;
-        }
-      }
-    } else {
-      onStage?.('Classificando lançamentos com IA local...');
-      const maxClassify = Math.min(items.length, 8);
-      for (let i = 0; i < maxClassify; i++) {
-        const llmCat = await classifyCategoryWithLLM(items[i].title, items[i].type);
-        if (llmCat) items[i].category = llmCat;
-      }
-    }
+  if (!workerReady) {
+    return { ocrText, items: safetyItems };
   }
 
-  // If still no valid amount, return immediately (UI lets user edit manually)
-  return { ocrText, items };
+  // Bank statement screenshot (multiple transactions)
+  if (safetyItems.length > 1) {
+    const enriched = await enrichBatchWithLLM(safetyItems, onStage);
+    return { ocrText, items: enriched };
+  }
+
+  // Single receipt / NFC-e / card slip / PIX receipt -> FULL LLM extraction!
+  onStage?.('Analisando todos os dados com IA local...');
+  const llmItem = await extractSingleReceiptWithLLM(ocrText, safetyItems[0]);
+
+  if (llmItem) {
+    return { ocrText, items: [llmItem] };
+  }
+
+  return { ocrText, items: safetyItems };
 }
 
 /**
- * Instant, zero-OCR client-side PDF bank statement & invoice analyzer.
- * Supports multi-page PDFs and up to 500 transactions per file.
+ * Full LLM-first PDF bank statement & invoice analyzer.
+ * Extracts selectable text via pdfjs-dist (up to 500 transactions), then enriches
+ * every batch via the local LLM inside the Web Worker.
  */
 export async function analyzeStatementPDF(pdfFile, onStage) {
   const { extractTextFromPDF } = await import('./pdfExtractor.js');
@@ -299,22 +408,26 @@ export async function analyzeStatementPDF(pdfFile, onStage) {
     );
   }
 
-  onStage?.(`Identificando lançamentos em ${pageCount} ${pageCount === 1 ? 'página' : 'páginas'}...`);
-  const items = parseReceiptOrStatementDeterministic(text, {
+  onStage?.(`Estruturando ${pageCount} ${pageCount === 1 ? 'página' : 'páginas'}...`);
+  const rawItems = parseReceiptOrStatementDeterministic(text, {
     forceStatement: true,
     maxItems: 500,
     sourceOverride: 'statement_ai',
   });
 
-  if (!items.length) {
+  if (!rawItems.length) {
     throw new Error('Não encontramos transações com valores monetários neste PDF.');
   }
 
-  return { ocrText: text, items, pageCount };
+  const enrichedItems = workerReady
+    ? await enrichBatchWithLLM(rawItems, onStage)
+    : rawItems;
+
+  return { ocrText: text, items: enrichedItems, pageCount };
 }
 
 /**
- * Generates a rich Portuguese financial summary inside the Web Worker (non-blocking).
+ * Generates a complete Portuguese financial summary inside the Web Worker.
  */
 export async function generateFinancialSummary(stats, periodLabel) {
   const {
@@ -355,7 +468,7 @@ export async function generateFinancialSummary(stats, periodLabel) {
     .join('\n');
 
   if (transactionCount === 0) {
-    return `${structuredHeader}\n\nAinda não há lançamentos registrados neste período. Suba uma foto de nota fiscal, comprovante ou extrato (ou adicione manualmente) para receber uma análise detalhada da IA.`;
+    return `${structuredHeader}\n\nAinda não há lançamentos registrados neste período. Suba uma foto de nota fiscal, comprovante, extrato ou PDF (ou adicione manualmente) para receber uma análise detalhada da IA.`;
   }
 
   let aiCommentary = '';
