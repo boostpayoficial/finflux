@@ -260,25 +260,49 @@ export function parseReceiptOrStatementDeterministic(ocrText, options = {}) {
     }
   }
 
+/**
+ * Repairs common OCR digit/letter confusions inside numeric currency fragments
+ * (e.g. "76.OO" -> "76.00", "124,2B" -> "124,28", "l24,28" -> "124,28").
+ */
+function repairOcrMoneyLine(line) {
+  return String(line || '')
+    .replace(/(\d)\s*([.,])\s*(\d{2})\b/g, '$1$2$3')
+    // Repair tokens that look like currency numbers with O/o/B/S/l/I in decimal or digit spots
+    .replace(/([0-9OolIBS]{1,6})([.,])([0-9OolIBS]{2})\b/g, (whole, intPart, sep, decPart) => {
+      const fixDigits = (str) =>
+        str
+          .replace(/[Oo]/g, '0')
+          .replace(/[lI]/g, '1')
+          .replace(/B/g, '8')
+          .replace(/S/g, '5');
+      const fixedInt = fixDigits(intPart);
+      const fixedDec = fixDigits(decPart);
+      if (/^\d+$/.test(fixedInt) && /^\d{2}$/.test(fixedDec)) {
+        return `${fixedInt}${sep}${fixedDec}`;
+      }
+      return whole;
+    });
+}
+
   // Single receipt / NFC-e / maquineta / PIX comprovante
   let bestAmount = 0;
   const decimalMoneyRegex = /(?:US\$|R\$|[€$])?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+[.,]\d{2})/g;
   const spacedMoneyRegex = /(?:US\$|R\$|[€$])?\s*(\d+)\s+(\d{2})\b/;
 
-  // Normalize decimal spaces in lines like "39 , 65" -> "39,65"
-  const normLines = lines.map((l) => l.replace(/(\d)\s*([.,])\s*(\d{2})\b/g, '$1$2$3'));
+  // Normalize OCR spaces & letter/digit confusions in lines (e.g. "76.OO" -> "76.00", "124,2B" -> "124,28")
+  const normLines = lines.map((l) => repairOcrMoneyLine(l));
 
-  // Priority 1: explicit total/payment lines (ignore "Qtde. Total Itens", tolerant to OCR V/U/W)
+  // Priority 1: explicit total/payment lines (ignore "Qtde. Total Itens", tolerant to OCR V/U/W/I/1)
   const totalCandidates = [];
   for (let i = 0; i < normLines.length; i++) {
     const line = normLines[i];
-    if (/qtde|qtd\.?|quantidade|total\s*(?:de\s*)?itens|troco|desconto|tributos|lei\s*12\.?741/i.test(line)) {
+    if (/qtde|qtd\.?|quantidade|tota[l1i]\s*(?:de\s*)?itens|troco|desconto|tributos|lei\s*12\.?741/i.test(line)) {
       continue;
     }
     const isStrongTotal =
-      /[vuw]a[l1i]or\s*tota[l1i]|tota[l1i]\s*(?:a\s*pagar|pago|r\$|geral|compra|cupom)|[vuw]a[l1i]or\s*(?:a\s*pagar|pago|da\s*compra|pix)|^tota[l1i]\b/i.test(line);
+      /[vuw]a[l1i]or\s*tota[l1i]|tota[l1i]\s*(?:a\s*pagar|pago|r\$|geral|compra|cupom)|[vuw]a[l1i]or\s*(?:a\s*pagar|pago|da\s*compra|pix)|a\s*pagar\b|^tota[l1i]\b/i.test(line);
     const isPaymentLine =
-      /cart[aã]o\s*(?:de\s*)?(?:d[eé]bito|cr[eé]dito)?|d[eé]bito|cr[eé]dito|dinheiro|pix\b/i.test(line);
+      /cart[aã][o0]\s*(?:de\s*)?(?:d[eé]bito|cr[eé]dito)?|d[eé]bito|cr[eé]dito|dinheiro|pix\b/i.test(line);
     if (!isStrongTotal && !isPaymentLine) continue;
 
     // Look for ALL decimal currency values on the same line and pick the LAST one (real total)
@@ -295,7 +319,7 @@ export function parseReceiptOrStatementDeterministic(ocrText, options = {}) {
       }
     }
 
-    // Look for OCR space-separated cents like "Valor Total R$ 39 65"
+    // Look for OCR space-separated cents like "Valor Total R$ 76 00"
     const mSpaced = line.match(spacedMoneyRegex);
     if (mSpaced) {
       const val = Number.parseFloat(`${mSpaced[1]}.${mSpaced[2]}`);
@@ -305,20 +329,35 @@ export function parseReceiptOrStatementDeterministic(ocrText, options = {}) {
       }
     }
 
-    // Fallback: integer-only OCR where thermal comma vanished (e.g. "Valor Total R$ 3965")
-    if (isStrongTotal) {
-      const mInt = line.match(/(?:R\$\s*)?(\d{3,6})\b/);
-      if (mInt) {
-        const rawInt = Number.parseInt(mInt[1], 10);
-        if (rawInt >= 100 && rawInt < 1000000) {
-          totalCandidates.push({ val: Number((rawInt / 100).toFixed(2)), priority: 1, index: i });
+    // Fallback: integer-only OCR where thermal comma vanished (e.g. "Valor Total R$ 12428" or "7600")
+    const mInt = line.match(/(?:R\$\s*)?(\d{3,6})\b/);
+    if (mInt) {
+      const rawInt = Number.parseInt(mInt[1], 10);
+      if (rawInt >= 100 && rawInt < 1000000) {
+        totalCandidates.push({
+          val: Number((rawInt / 100).toFixed(2)),
+          priority: isStrongTotal ? 2 : 1,
+          index: i,
+        });
+      }
+    }
+  }
+
+  // Also check if the total value is printed on the NEXT line right after a bare "VALOR TOTAL" label
+  for (let i = 0; i < normLines.length - 1; i++) {
+    if (/[vuw]a[l1i]or\s*tota[l1i]|tota[l1i]\s*a\s*pagar/i.test(normLines[i])) {
+      const nextMatches = [...normLines[i + 1].matchAll(decimalMoneyRegex)];
+      if (nextMatches.length > 0) {
+        const val = parseBRNumber(nextMatches[nextMatches.length - 1][1]);
+        if (val > 0 && val < 500000) {
+          totalCandidates.push({ val, priority: 2, index: i + 1 });
         }
       }
     }
   }
 
-  // Also collect all valid decimal values in the document (to catch missed total labels)
-  const normalizedText = text.replace(/(\d)\s*([.,])\s*(\d{2})\b/g, '$1$2$3');
+  // Collect all valid decimal values in the document
+  const normalizedText = normLines.join('\n');
   const allDocMoney = [...normalizedText.matchAll(/(?:US\$|R\$|[€$])?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+[.,]\d{2})/g)]
     .map((m) => parseBRNumber(m[1]))
     .filter((v) => v > 0 && v < 500000);
@@ -330,7 +369,7 @@ export function parseReceiptOrStatementDeterministic(ocrText, options = {}) {
     bestAmount = totalCandidates[0].val;
   }
 
-  // If no total line matched OR total line caught a tiny OCR fragment (< largest item on receipt)
+  // Sanity check: if total line was missed or caught an impossibly small fragment, use max value
   if (bestAmount <= 0 || (maxDocValue > 0 && bestAmount < maxDocValue * 0.4 && totalCandidates[0]?.priority < 3)) {
     bestAmount = maxDocValue;
   }

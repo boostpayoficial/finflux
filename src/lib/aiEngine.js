@@ -15,7 +15,7 @@ import {
   parseReceiptOrStatementDeterministic,
   reconcileReceiptAmount,
 } from './receiptParser.js';
-import { formatBRL, formatShortDate, getActiveCurrency, getCurrencyMeta } from './format.js';
+import { formatBRL, formatShortDate, getActiveCurrency, getCurrencyMeta, EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './format.js';
 
 export const MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
 
@@ -163,11 +163,48 @@ export async function runImageOCR(imageFileOrUrl, onStage) {
 }
 
 /**
+ * Classifies a transaction category using the local LLM inside the Web Worker
+ * (runs with maxNewTokens: 12 for ~1s non-blocking response).
+ */
+async function classifyCategoryWithLLM(textSample, type = 'expense') {
+  if (!workerReady || !textSample) return null;
+  const allowed = (type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((c) => c.id);
+  try {
+    const reply = await callWorker(
+      'generate',
+      {
+        messages: [
+          {
+            role: 'system',
+            content: `Classifique a nota/comprovante em APENAS UMA destas categorias: ${allowed.join(', ')}. Responda SOMENTE o nome exato da categoria, sem ponto e sem explicação.`,
+          },
+          {
+            role: 'user',
+            content: textSample.slice(0, 800),
+          },
+        ],
+        maxNewTokens: 12,
+        doSample: false,
+        temperature: 0.0,
+      },
+      15000
+    );
+
+    const cleaned = String(reply || '').trim().toLowerCase();
+    const match = allowed.find((cat) => cleaned.includes(cat.toLowerCase()));
+    return match || null;
+  } catch (err) {
+    console.warn('[AI Category] Fallback:', err);
+    return null;
+  }
+}
+
+/**
  * Fast, non-blocking receipt/statement analyzer:
- * 1. Runs OCR on the downscaled image.
- * 2. Runs the deterministic Brazilian parser FIRST (instant & accurate for NFC-e, maquineta, PIX, statements).
- * 3. Only invokes the local LLM worker when needed (e.g. missing amount or ambiguous title),
- *    preventing unnecessary heavy CPU usage on mobile & laptops!
+ * 1. Runs OCR on the receipt image (1800px grayscale, PSM 6).
+ * 2. Extracts establishment, total amount, date, time and payment via OCR-tolerant parser.
+ * 3. Always classifies the category using the LOCAL LLM inside the Web Worker
+ *    (zero hardcoded keyword guessing when the LLM is ready!).
  */
 export async function analyzeReceiptImage(imageFile, onStage) {
   const ocrText = await runImageOCR(imageFile, onStage);
@@ -175,21 +212,37 @@ export async function analyzeReceiptImage(imageFile, onStage) {
     throw new Error('Não foi possível ler texto nítido na imagem. Tente uma foto mais iluminada e focada.');
   }
 
-  onStage?.('Organizando dados...');
-  const fallbackItems = parseReceiptOrStatementDeterministic(ocrText);
+  onStage?.('Extraindo valores e dados...');
+  const items = parseReceiptOrStatementDeterministic(ocrText);
 
-  // If deterministic parser already got a crisp receipt/statement with valid amount(s),
-  // return immediately — zero unnecessary LLM CPU burn!
-  const hasStrongResult =
-    fallbackItems.length > 0 &&
-    fallbackItems.every((i) => i.amount > 0 && i.title && i.title.length >= 3);
-
-  if (hasStrongResult || !workerReady) {
-    return { ocrText, items: fallbackItems };
+  // Use local LLM inside Web Worker to classify category from the actual receipt text
+  if (workerReady && items.length > 0) {
+    onStage?.('Classificando categoria com IA local...');
+    if (items.length === 1) {
+      const llmCat = await classifyCategoryWithLLM(ocrText, items[0].type);
+      if (llmCat) {
+        items[0].category = llmCat;
+        if (items[0].title.startsWith('Compra em ')) {
+          items[0].title = `Compra em ${llmCat}`;
+        }
+      }
+    } else {
+      // Classify up to 8 unique statement rows via LLM without blocking UI
+      const maxClassify = Math.min(items.length, 8);
+      for (let i = 0; i < maxClassify; i++) {
+        const llmCat = await classifyCategoryWithLLM(items[i].title, items[i].type);
+        if (llmCat) items[i].category = llmCat;
+      }
+    }
   }
 
-  // Fallback to local LLM inside Web Worker only when OCR text is ambiguous
-  onStage?.('Refinando com IA local...');
+  // If deterministic parser couldn't get a valid amount, ask local LLM worker to refine
+  const needsAmountFallback = items.length === 0 || items.every((i) => !i.amount || i.amount <= 0);
+  if (!needsAmountFallback || !workerReady) {
+    return { ocrText, items };
+  }
+
+  onStage?.('Refinando valor com IA local...');
   try {
     const llmText =
       ocrText.length > 1800
@@ -225,7 +278,7 @@ export async function analyzeReceiptImage(imageFile, onStage) {
         const cleaned = parsed
           .map((item, idx) => {
             const type = item.type === 'income' ? 'income' : 'expense';
-            const fbItem = fallbackItems[idx] || fallbackItems[0];
+            const fbItem = items[idx] || items[0];
             const title = String(item.title || '').trim() || fbItem?.title || 'Despesa';
             const amount =
               parsed.length === 1
@@ -236,7 +289,7 @@ export async function analyzeReceiptImage(imageFile, onStage) {
               type,
               title: title.slice(0, 60),
               amount: Number(amount.toFixed(2)),
-              category: item.category || guessCategory(`${title} ${ocrText}`, type),
+              category: item.category || fbItem?.category || guessCategory(`${title} ${ocrText}`, type),
               date: /^\d{4}-\d{2}-\d{2}$/.test(String(item.date || ''))
                 ? item.date
                 : fbItem?.date,
@@ -261,7 +314,7 @@ export async function analyzeReceiptImage(imageFile, onStage) {
     console.warn('[AI] Fallback determinístico mantido:', err);
   }
 
-  return { ocrText, items: fallbackItems };
+  return { ocrText, items };
 }
 
 /**
