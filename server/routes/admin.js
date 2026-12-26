@@ -1,0 +1,155 @@
+import { Router } from 'express';
+import { db } from '../db.js';
+import { destroyAllUserSessions, requireAdmin } from '../auth.js';
+import {
+  calculateSubscriptionDates,
+  normalizePeriod,
+  sanitizeEmail,
+} from '../subscription.js';
+
+const router = Router();
+router.use(requireAdmin);
+
+// List all users with subscription details and activity counts
+router.get('/users', (_req, res) => {
+  const users = db.prepare(`
+    SELECT
+      u.id,
+      u.name,
+      u.email,
+      u.phone,
+      u.document,
+      u.role,
+      u.plan_name,
+      u.plan_sku,
+      u.subscription_period,
+      u.subscription_status,
+      u.subscription_start,
+      u.subscription_end,
+      u.last_order_id,
+      u.last_transaction_id,
+      u.created_at,
+      u.updated_at,
+      CASE WHEN u.password_hash IS NOT NULL THEN 1 ELSE 0 END AS has_password,
+      (SELECT COUNT(*) FROM transactions t WHERE t.user_id = u.id) AS transaction_count
+    FROM users u
+    ORDER BY u.role = 'admin' DESC, u.created_at DESC
+  `).all();
+
+  const stats = {
+    totalUsers: users.length,
+    activeUsers: users.filter((u) => u.subscription_status === 'active').length,
+    lifetimeUsers: users.filter((u) => u.subscription_period === 'lifetime').length,
+    pendingPasswordUsers: users.filter((u) => !u.has_password).length,
+  };
+
+  return res.json({ users, stats });
+});
+
+// Edit user (name, email, phone, plan, period, expiration, status, reset password)
+router.put('/users/:id', (req, res) => {
+  const userId = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!existing) {
+    return res.status(404).json({ error: 'Usuário não encontrado.' });
+  }
+
+  const name = req.body?.name !== undefined ? String(req.body.name).trim() : existing.name;
+  const email = req.body?.email !== undefined ? sanitizeEmail(req.body.email) : existing.email;
+  const phone = req.body?.phone !== undefined ? String(req.body.phone).trim() : existing.phone;
+  const planName = req.body?.plan_name !== undefined ? String(req.body.plan_name).trim() : existing.plan_name;
+  const role = req.body?.role === 'admin' ? 'admin' : req.body?.role === 'user' ? 'user' : existing.role;
+  const status = ['active', 'expired', 'cancelled'].includes(req.body?.subscription_status)
+    ? req.body.subscription_status
+    : existing.subscription_status;
+
+  const period = req.body?.subscription_period !== undefined
+    ? normalizePeriod(req.body.subscription_period)
+    : existing.subscription_period;
+
+  let subscriptionEnd = existing.subscription_end;
+  let subscriptionStart = existing.subscription_start;
+
+  if (req.body?.subscription_end !== undefined) {
+    subscriptionEnd = period === 'lifetime' || !req.body.subscription_end
+      ? null
+      : String(req.body.subscription_end).trim();
+  } else if (req.body?.recalculate_end) {
+    const calc = calculateSubscriptionDates(period, req.body?.subscription_start || new Date().toISOString());
+    subscriptionStart = calc.start;
+    subscriptionEnd = calc.end;
+  } else if (period === 'lifetime') {
+    subscriptionEnd = null;
+  }
+
+  if (!email || !email.includes('@')) {
+    return res.status(400).json({ error: 'E-mail inválido.' });
+  }
+
+  const dup = db.prepare('SELECT id FROM users WHERE email = ? AND id != ?').get(email, userId);
+  if (dup) {
+    return res.status(409).json({ error: 'Já existe outro usuário com este e-mail.' });
+  }
+
+  const resetPassword = Boolean(req.body?.reset_password);
+
+  if (resetPassword) {
+    db.prepare(`
+      UPDATE users
+      SET name = ?, email = ?, phone = ?, plan_name = ?, role = ?,
+          subscription_period = ?, subscription_status = ?,
+          subscription_start = ?, subscription_end = ?,
+          password_hash = NULL, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(name, email, phone, planName, role, period, status, subscriptionStart, subscriptionEnd, userId);
+    destroyAllUserSessions(userId);
+  } else {
+    db.prepare(`
+      UPDATE users
+      SET name = ?, email = ?, phone = ?, plan_name = ?, role = ?,
+          subscription_period = ?, subscription_status = ?,
+          subscription_start = ?, subscription_end = ?,
+          updated_at = datetime('now')
+      WHERE id = ?
+    `).run(name, email, phone, planName, role, period, status, subscriptionStart, subscriptionEnd, userId);
+  }
+
+  if (status !== 'active' && role !== 'admin') {
+    destroyAllUserSessions(userId);
+  }
+
+  const updated = db.prepare(`
+    SELECT id, name, email, phone, document, role, plan_name, plan_sku,
+           subscription_period, subscription_status, subscription_start,
+           subscription_end, last_order_id, last_transaction_id, created_at, updated_at,
+           CASE WHEN password_hash IS NOT NULL THEN 1 ELSE 0 END AS has_password
+    FROM users WHERE id = ?
+  `).get(userId);
+
+  return res.json({ ok: true, user: updated });
+});
+
+// Delete user
+router.delete('/users/:id', (req, res) => {
+  const userId = Number(req.params.id);
+  if (userId === req.user.id) {
+    return res.status(400).json({ error: 'Você não pode excluir sua própria conta de administrador.' });
+  }
+  const info = db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+  if (info.changes === 0) {
+    return res.status(404).json({ error: 'Usuário não encontrado.' });
+  }
+  return res.json({ ok: true });
+});
+
+// Recent webhook logs
+router.get('/webhooks', (_req, res) => {
+  const logs = db.prepare(`
+    SELECT * FROM webhook_logs
+    ORDER BY created_at DESC, id DESC
+    LIMIT 50
+  `).all();
+  return res.json({ logs });
+});
+
+export default router;

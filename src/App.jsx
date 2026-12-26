@@ -1,0 +1,210 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { Sparkles, User as UserIcon, Loader2 } from 'lucide-react';
+import { AuthProvider, useAuth } from './context/AuthContext.jsx';
+import { AIProvider } from './context/AIContext.jsx';
+import { apiRequest } from './lib/api.js';
+import { getCurrentMonthKey } from './lib/format.js';
+import LoginScreen from './components/LoginScreen.jsx';
+import AIStatusBanner from './components/AIStatusBanner.jsx';
+import MobileNavBar from './components/MobileNavBar.jsx';
+import DashboardView from './components/DashboardView.jsx';
+import TransactionsView from './components/TransactionsView.jsx';
+import IncomeView from './components/IncomeView.jsx';
+import SummaryView from './components/SummaryView.jsx';
+import AdminPanel from './components/AdminPanel.jsx';
+import ScanModal from './components/ScanModal.jsx';
+import ManualEntryModal from './components/ManualEntryModal.jsx';
+import ProfileSheet from './components/ProfileSheet.jsx';
+
+function AuthenticatedApp() {
+  const { user } = useAuth();
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [month, setMonth] = useState(getCurrentMonthKey());
+  const [dashboardData, setDashboardData] = useState(null);
+  const [loadingDash, setLoadingDash] = useState(true);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const [scanOpen, setScanOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualType, setManualType] = useState('expense');
+  const [editingTx, setEditingTx] = useState(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  const loadDashboard = useCallback(async () => {
+    setLoadingDash(true);
+    try {
+      const data = await apiRequest(`/api/dashboard?month=${encodeURIComponent(month)}`);
+      setDashboardData(data);
+    } catch (err) {
+      console.error('[Dashboard]', err);
+    } finally {
+      setLoadingDash(false);
+    }
+  }, [month]);
+
+  useEffect(() => {
+    loadDashboard();
+  }, [loadDashboard, refreshKey]);
+
+  const triggerRefresh = () => {
+    setRefreshKey((k) => k + 1);
+  };
+
+  const openManual = (type = 'expense') => {
+    setEditingTx(null);
+    setManualType(type);
+    setManualOpen(true);
+  };
+
+  const openEditTx = (tx) => {
+    setEditingTx(tx);
+    setManualType(tx.type);
+    setManualOpen(true);
+  };
+
+  const isAdmin = user?.role === 'admin';
+
+  return (
+    <AIProvider enabled={true}>
+      <div className="min-h-screen bg-[#090f1d] text-slate-100 flex flex-col">
+        {/* Mobile Native Sticky Header */}
+        <header className="sticky top-0 z-30 glass-nav border-t-0 border-b border-slate-800/70 pt-safe">
+          <div className="max-w-lg mx-auto flex items-center justify-between px-4 py-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl overflow-hidden bg-[#0b1120] ring-1 ring-emerald-500/30 shrink-0">
+                <img src="/logo.webp" alt="FinFlux" className="w-full h-full object-cover" />
+              </div>
+              <div>
+                <h1 className="text-sm font-bold text-white leading-tight">FinFlux</h1>
+                <p className="text-[10px] text-slate-400 leading-tight truncate max-w-[160px]">
+                  Olá, {(user?.name || user?.email || '').split(' ')[0]}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {isAdmin && activeTab !== 'summary' && (
+                <button
+                  onClick={() => setActiveTab('summary')}
+                  className="w-9 h-9 rounded-xl glass-card flex items-center justify-center text-emerald-400 hover:bg-emerald-500/10 transition"
+                  aria-label="Resumo IA"
+                >
+                  <Sparkles className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                onClick={() => setProfileOpen(true)}
+                className="w-9 h-9 rounded-xl glass-card flex items-center justify-center text-slate-200 hover:text-emerald-300 transition"
+                aria-label="Minha conta"
+              >
+                <UserIcon className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Auto-download AI model progress banner */}
+        <AIStatusBanner />
+
+        {/* Main Content */}
+        <main className="flex-1">
+          {activeTab === 'dashboard' && (
+            <DashboardView
+              month={month}
+              onChangeMonth={setMonth}
+              data={dashboardData}
+              loading={loadingDash}
+              onOpenScan={() => setScanOpen(true)}
+              onOpenManual={openManual}
+              onGoToTransactions={() => setActiveTab('transactions')}
+              onGoToSummary={() => setActiveTab('summary')}
+              onEditTransaction={openEditTx}
+            />
+          )}
+
+          {activeTab === 'transactions' && (
+            <TransactionsView
+              refreshKey={refreshKey}
+              onOpenManual={openManual}
+              onEditTransaction={openEditTx}
+            />
+          )}
+
+          {activeTab === 'income' && (
+            <IncomeView
+              month={month}
+              onChangeMonth={setMonth}
+              dashboardData={dashboardData}
+              onOpenManual={openManual}
+              onEditTransaction={openEditTx}
+            />
+          )}
+
+          {activeTab === 'summary' && <SummaryView />}
+
+          {activeTab === 'admin' && isAdmin && <AdminPanel />}
+        </main>
+
+        {/* Mobile Bottom Navigation Bar */}
+        <MobileNavBar
+          activeTab={activeTab}
+          onChangeTab={setActiveTab}
+          onOpenScan={() => setScanOpen(true)}
+          isAdmin={isAdmin}
+        />
+
+        {/* Modals & Sheets */}
+        <ScanModal
+          isOpen={scanOpen}
+          onClose={() => setScanOpen(false)}
+          onSaved={triggerRefresh}
+        />
+
+        <ManualEntryModal
+          isOpen={manualOpen}
+          initialType={manualType}
+          editingTransaction={editingTx}
+          onClose={() => setManualOpen(false)}
+          onSaved={triggerRefresh}
+        />
+
+        <ProfileSheet
+          isOpen={profileOpen}
+          onClose={() => setProfileOpen(false)}
+          onGoToAdmin={() => setActiveTab('admin')}
+          onGoToSummary={() => setActiveTab('summary')}
+        />
+      </div>
+    </AIProvider>
+  );
+}
+
+function AppGate() {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#090f1d] flex flex-col items-center justify-center gap-3">
+        <div className="w-16 h-16 rounded-2xl overflow-hidden bg-[#0b1120] ring-1 ring-emerald-500/30 shadow-xl">
+          <img src="/logo.webp" alt="FinFlux" className="w-full h-full object-cover" />
+        </div>
+        <Loader2 className="w-5 h-5 text-emerald-400 animate-spin" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginScreen />;
+  }
+
+  // Key by user.id so switching accounts completely unmounts & isolates all React state!
+  return <AuthenticatedApp key={user.id} />;
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <AppGate />
+    </AuthProvider>
+  );
+}
