@@ -12,6 +12,7 @@ import {
   guessPaymentMethod,
   parseBRNumber,
   parseReceiptOrStatementDeterministic,
+  reconcileReceiptAmount,
 } from './receiptParser.js';
 import { formatBRL, formatShortDate } from './format.js';
 
@@ -183,15 +184,21 @@ export async function analyzeReceiptImage(imageFile, onStage) {
   }
 
   try {
+    // Preserve both header (establishment name/CNPJ) AND bottom (total/payment/date) on long receipts
+    const llmText =
+      ocrText.length > 1800
+        ? `${ocrText.slice(0, 700)}\n...\n${ocrText.slice(-1100)}`
+        : ocrText;
+
     const prompt = [
       {
         role: 'system',
         content:
-          'Você é um extrator financeiro brasileiro. Leia o texto OCR de uma nota fiscal, comprovante de cartão/PIX ou extrato bancário e responda SOMENTE com um array JSON válido. Cada item deve ter: {"type":"expense" ou "income","title":"estabelecimento","amount":numero_decimal,"category":"Alimentação|Mercado|Transporte|Moradia|Saúde|Lazer|Educação|Compras|Assinaturas|Contas|Salário|Lucro|Pró-labore|Outros","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}. Sem explicações.',
+          'Você é um extrator financeiro brasileiro. Leia o texto OCR de uma nota fiscal, comprovante de cartão/PIX ou extrato bancário e responda SOMENTE com um array JSON válido. IMPORTANTE: valores no Brasil usam vírgula para centavos (ex: "R$ 39,65" deve virar 39.65 e NUNCA 3965). Cada item deve ter: {"type":"expense" ou "income","title":"estabelecimento","amount":numero_decimal,"category":"Alimentação|Mercado|Transporte|Moradia|Saúde|Lazer|Educação|Compras|Assinaturas|Contas|Salário|Lucro|Pró-labore|Outros","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}. Sem explicações.',
       },
       {
         role: 'user',
-        content: `Texto OCR:\n${ocrText.slice(0, 1800)}`,
+        content: `Texto OCR:\n${llmText}`,
       },
     ];
 
@@ -207,10 +214,14 @@ export async function analyzeReceiptImage(imageFile, onStage) {
       const parsed = JSON.parse(jsonMatch[0]);
       if (Array.isArray(parsed) && parsed.length > 0) {
         const cleaned = parsed
-          .map((item) => {
+          .map((item, idx) => {
             const type = item.type === 'income' ? 'income' : 'expense';
-            const title = String(item.title || '').trim() || fallbackItems[0]?.title || 'Despesa';
-            const amount = parseBRNumber(item.amount);
+            const fbItem = fallbackItems[idx] || fallbackItems[0];
+            const title = String(item.title || '').trim() || fbItem?.title || 'Despesa';
+            const amount =
+              parsed.length === 1
+                ? reconcileReceiptAmount(item.amount, fbItem?.amount, ocrText)
+                : reconcileReceiptAmount(item.amount, 0, ocrText);
             if (!amount || amount <= 0) return null;
             return {
               type,
@@ -219,10 +230,10 @@ export async function analyzeReceiptImage(imageFile, onStage) {
               category: item.category || guessCategory(`${title} ${ocrText}`, type),
               date: /^\d{4}-\d{2}-\d{2}$/.test(String(item.date || ''))
                 ? item.date
-                : fallbackItems[0]?.date,
+                : fbItem?.date,
               time: /^\d{2}:\d{2}/.test(String(item.time || ''))
                 ? String(item.time).slice(0, 5)
-                : fallbackItems[0]?.time || '',
+                : fbItem?.time || '',
               payment_method: ['pix', 'credit', 'debit', 'cash', 'transfer', 'boleto', 'other'].includes(item.payment_method)
                 ? item.payment_method
                 : guessPaymentMethod(ocrText),

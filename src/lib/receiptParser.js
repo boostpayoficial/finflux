@@ -45,7 +45,12 @@ export function guessPaymentMethod(text) {
 export function parseBRNumber(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw)) return Math.abs(raw);
   if (!raw) return 0;
-  let s = String(raw).replace(/R\$/gi, '').replace(/\s+/g, '').trim();
+  // Normalize OCR spaces between digits and decimal separator (e.g. "39 , 65" or "39 65")
+  let s = String(raw)
+    .replace(/R\$/gi, '')
+    .replace(/(\d)\s*([.,])\s*(\d{2})\b/g, '$1$2$3')
+    .replace(/\s+/g, '')
+    .trim();
   s = s.replace(/[^\d.,-]/g, '');
   if (!s) return 0;
   // Format 1.234,56 -> 1234.56
@@ -60,6 +65,52 @@ export function parseBRNumber(raw) {
   }
   const num = Number.parseFloat(s);
   return Number.isFinite(num) ? Math.abs(num) : 0;
+}
+
+/**
+ * Reconciles a parsed LLM amount against OCR text and deterministic fallback
+ * to prevent dropped decimal commas (e.g. "39,65" becoming 3965).
+ */
+export function reconcileReceiptAmount(rawLlmAmount, fallbackAmount, ocrText) {
+  const num = parseBRNumber(rawLlmAmount);
+  const text = String(ocrText || '');
+  const fb = Number(fallbackAmount) || 0;
+
+  if (!num || num <= 0) {
+    return fb > 0 ? Number(fb.toFixed(2)) : 0;
+  }
+
+  // Case 1: LLM dropped decimal separator on an integer value (e.g. 3965 -> 39.65)
+  if (Number.isInteger(num) && num >= 100) {
+    const asCents = Number((num / 100).toFixed(2));
+    const intPart = Math.floor(num / 100);
+    const decPart = String(num % 100).padStart(2, '0');
+    const exactDecRegex = new RegExp(`\\b${intPart}[.,\\s]${decPart}\\b`);
+
+    // Matches deterministic fallback within 2 cents
+    if (fb > 0 && Math.abs(asCents - fb) <= 0.02) {
+      return Number(fb.toFixed(2));
+    }
+
+    // Matches "39,65" or "39.65" or "39 65" explicitly present in OCR text
+    if (exactDecRegex.test(text)) {
+      return asCents;
+    }
+
+    // If raw string in OCR didn't contain integer "3965" as a standalone currency value,
+    // prefer deterministic fallback when fallback has decimal cents and is ~100x smaller
+    const rawIntRegex = new RegExp(`R\\$\\s*${num}\\b`);
+    if (fb > 0 && !rawIntRegex.test(text) && num / fb > 50 && num / fb < 150) {
+      return Number(fb.toFixed(2));
+    }
+  }
+
+  // Case 2: LLM picked a weird value far larger than the receipt's explicit TOTAL line
+  if (fb > 0 && num > fb * 10 && Number.isInteger(num)) {
+    return Number(fb.toFixed(2));
+  }
+
+  return Number(num.toFixed(2));
 }
 
 export function extractDateFromText(text) {
@@ -157,20 +208,64 @@ export function parseReceiptOrStatementDeterministic(ocrText) {
 
   // Single receipt / NFC-e / maquineta / PIX comprovante
   let bestAmount = 0;
-  // Priority 1: line mentioning TOTAL / VALOR PAGO / VALOR
-  for (const line of lines) {
-    if (/total\s*(?:a\s*pagar|pago|r\$|geral)?|valor\s*(?:pago|total|da compra|pix)?/i.test(line)) {
-      const m = line.match(/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+[.,]\d{2})/);
-      if (m) {
-        const val = parseBRNumber(m[1]);
-        if (val > 0 && val > bestAmount) bestAmount = val;
+  const decimalMoneyRegex = /(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*[.,]\d{2}|\d+[.,]\d{2})/;
+  const spacedMoneyRegex = /(?:R\$\s*)?(\d+)\s+(\d{2})\b/;
+
+  // Normalize decimal spaces in lines like "39 , 65" -> "39,65"
+  const normLines = lines.map((l) => l.replace(/(\d)\s*([.,])\s*(\d{2})\b/g, '$1$2$3'));
+
+  // Priority 1: explicit total/payment lines (ignore "Qtde. Total Itens")
+  const totalCandidates = [];
+  for (let i = 0; i < normLines.length; i++) {
+    const line = normLines[i];
+    if (/qtde|qtd\.?|quantidade|total\s+itens|total\s+de\s+itens|troco|desconto/i.test(line)) {
+      continue;
+    }
+    const isTotalLine =
+      /valor\s*total|total\s*(?:a\s*pagar|pago|r\$|geral|compra|cupom)|valor\s*(?:pago|a\s*pagar|da\s*compra|pix)|cart[aã]o\s*(?:de\s*)?(?:d[eé]bito|cr[eé]dito)|^total\b/i.test(line);
+    if (!isTotalLine) continue;
+
+    // Look for decimal currency value on the same line
+    const mDec = line.match(decimalMoneyRegex);
+    if (mDec) {
+      const val = parseBRNumber(mDec[1]);
+      if (val > 0 && val < 500000) {
+        totalCandidates.push({ val, priority: /valor\s*total|total\s*(?:a\s*pagar|pago|r\$)/i.test(line) ? 3 : 2, index: i });
+        continue;
+      }
+    }
+
+    // Look for OCR space-separated cents like "Valor Total R$ 39 65"
+    const mSpaced = line.match(spacedMoneyRegex);
+    if (mSpaced) {
+      const val = Number.parseFloat(`${mSpaced[1]}.${mSpaced[2]}`);
+      if (val > 0 && val < 500000) {
+        totalCandidates.push({ val, priority: 2, index: i });
+        continue;
+      }
+    }
+
+    // Fallback: integer-only OCR where thermal comma vanished (e.g. "Valor Total R$ 3965")
+    const mInt = line.match(/(?:R\$\s*)?(\d{3,6})\b/);
+    if (mInt) {
+      const rawInt = Number.parseInt(mInt[1], 10);
+      if (rawInt >= 100 && rawInt < 1000000) {
+        const asCents = Number((rawInt / 100).toFixed(2));
+        totalCandidates.push({ val: asCents, priority: 1, index: i });
       }
     }
   }
 
-  // Priority 2: largest currency value in document
+  if (totalCandidates.length > 0) {
+    // Prefer highest priority; on tie, prefer bottom-most line on receipt (real total)
+    totalCandidates.sort((a, b) => (b.priority - a.priority) || (b.index - a.index));
+    bestAmount = totalCandidates[0].val;
+  }
+
+  // Priority 2: largest currency value in document with decimal cents
   if (bestAmount <= 0) {
-    const allMoney = text.match(/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2})/g) || [];
+    const normalizedText = text.replace(/(\d)\s*([.,])\s*(\d{2})\b/g, '$1$2$3');
+    const allMoney = normalizedText.match(/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2})/g) || [];
     for (const token of allMoney) {
       const val = parseBRNumber(token);
       if (val > bestAmount && val < 500000) bestAmount = val;
