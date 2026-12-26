@@ -1,16 +1,16 @@
 import { getTodayStr } from './format.js';
 
 const CATEGORY_KEYWORDS = [
-  { category: 'Mercado', words: ['mercado', 'supermercado', 'atacadao', 'atacadão', 'carrefour', 'assai', 'assaí', 'extra', 'pao de acucar', 'hortifruti', 'sacolao', 'acougue', 'padaria', 'mercadinho', 'guanabara', 'dia ', 'zaffari', 'mateus'] },
-  { category: 'Alimentação', words: ['restaurante', 'lanchonete', 'ifood', 'rappi', 'burguer', 'burger', 'pizza', 'sushi', 'cafe', 'café', 'starbucks', 'mcdonalds', 'mc donalds', 'habib', 'subway', 'bar ', 'choperia', 'sorvet', 'acai', 'açaí', 'food', 'refeicao', 'almoço', 'jantar', 'marmita'] },
-  { category: 'Transporte', words: ['uber', '99app', '99pop', '99 ', 'posto', 'combustivel', 'gasolina', 'etanol', 'diesel', 'shell', 'ipiranga', 'petrobras', 'estacionamento', 'pedagio', 'sem parar', 'veloe', 'metrô', 'metro', 'onibus', 'ônibus', 'passagem', 'azul', 'gol', 'latam'] },
-  { category: 'Saúde', words: ['farmacia', 'farmácia', 'drogaria', 'droga raia', 'drogasil', 'pacheco', 'pague menos', 'panvel', 'hospital', 'clinica', 'clínica', 'laboratorio', 'exame', 'consulta', 'dentista', 'medico', 'médico', 'saude', 'saúde', 'unimed'] },
+  { category: 'Mercado', words: ['supermercado', 'super mercado', 'mercado', 'atacadao', 'atacadão', 'carrefour', 'assai', 'assaí', 'extra', 'pao de acucar', 'hortifruti', 'sacolao', 'acougue', 'padaria', 'mercadinho', 'guanabara', 'zaffari', 'mateus', 'sacola plast', 'leite ', 'cafe ', 'café ', 'ovos ', 'queijo', 'feijao', 'arroz', 'macarrao', 'papel toalha', 'papel aluminio', 'adocante', 'file peito', 'frango', 'deterg', 'melao', 'pepino', 'ketchup', 'molho ', 'batata prime', 'pipoca', 'tangerina', 'carne panela', 'cogumelo', 'pastel de nata'] },
+  { category: 'Alimentação', words: ['restaurante', 'lanchonete', 'ifood', 'rappi', 'burguer', 'burger', 'pizza', 'sushi', 'starbucks', 'mcdonalds', 'mc donalds', 'habib', 'subway', 'bar ', 'choperia', 'sorvet', 'acai', 'açaí', 'food', 'refeicao', 'almoço', 'jantar', 'marmita', 'pizzaria', 'cafeteria'] },
+  { category: 'Transporte', words: ['uber', '99app', '99pop', 'posto', 'combustivel', 'gasolina', 'etanol', 'diesel', 'shell', 'ipiranga', 'petrobras', 'estacionamento', 'pedagio', 'sem parar', 'veloe', 'metrô', 'metro', 'onibus', 'ônibus', 'passagem', 'azul', 'gol', 'latam'] },
+  { category: 'Saúde', words: ['farmacia', 'farmácia', 'drogaria', 'droga raia', 'drogasil', 'pacheco', 'pague menos', 'panvel', 'hospital', 'clinica', 'clínica', 'laboratorio', 'exame', 'consulta medica', 'consulta médica', 'dentista', 'medico', 'médico', 'unimed', 'odonto'] },
   { category: 'Moradia', words: ['aluguel', 'condominio', 'condomínio', 'iptu', 'imobiliaria', 'leroy', 'telhanorte', 'construcao', 'construção', 'moveis', 'móveis', 'tok&stok'] },
-  { category: 'Contas', words: ['energia', 'luz', 'enel', 'cemig', 'copel', 'equatorial', 'agua', 'água', 'sabesp', 'sanepar', 'cedae', 'internet', 'vivo', 'claro', 'tim', 'oi ', 'net ', 'gas', 'gás', 'comgas', 'boleto'] },
-  { category: 'Assinaturas', words: ['netflix', 'spotify', 'amazon prime', 'disney', 'hbo', 'max', 'globoplay', 'apple', 'google', 'icloud', 'youtube', 'chatgpt', 'openai', 'adobe', 'canva', 'assinatura', 'mensalidade'] },
+  { category: 'Contas', words: ['energia', 'luz', 'enel', 'cemig', 'copel', 'equatorial', 'agua', 'água', 'sabesp', 'sanepar', 'cedae', 'internet', 'vivo', 'claro', 'tim', 'net ', 'comgas', 'boleto'] },
+  { category: 'Assinaturas', words: ['netflix', 'spotify', 'amazon prime', 'disney', 'hbo', 'globoplay', 'apple', 'icloud', 'youtube', 'chatgpt', 'openai', 'adobe', 'canva', 'assinatura', 'mensalidade'] },
   { category: 'Educação', words: ['escola', 'faculdade', 'universidade', 'curso', 'udemy', 'alura', 'hotmart', 'kiwify', 'livraria', 'livro', 'papelaria', 'kalunga'] },
-  { category: 'Lazer', words: ['cinema', 'cinemark', 'uci', 'ingresso', 'show', 'teatro', 'parque', 'hotel', 'airbnb', 'booking', 'viagem', 'steam', 'playstation', 'xbox', 'nintendo', 'jogo', 'academia', 'smartfit', 'smart fit'] },
-  { category: 'Compras', words: ['amazon', 'mercado livre', 'mercadolivre', 'shopee', 'shein', 'aliexpress', 'magazine', 'magalu', 'casas bahia', 'americanas', 'renner', 'riachuelo', 'cea', 'c&a', 'zara', 'nike', 'adidas', 'shopping', 'loja'] },
+  { category: 'Lazer', words: ['cinema', 'cinemark', 'uci', 'ingresso', 'show', 'teatro', 'parque', 'hotel', 'airbnb', 'booking', 'viagem', 'steam', 'playstation', 'xbox', 'nintendo', 'academia', 'smartfit', 'smart fit'] },
+  { category: 'Compras', words: ['amazon', 'mercado livre', 'mercadolivre', 'shopee', 'shein', 'aliexpress', 'magazine', 'magalu', 'casas bahia', 'americanas', 'renner', 'riachuelo', 'cea', 'c&a', 'zara', 'nike', 'adidas', 'shopping'] },
 ];
 
 export function guessCategory(text, type = 'expense') {
@@ -262,29 +262,35 @@ export function parseReceiptOrStatementDeterministic(ocrText, options = {}) {
 
   // Single receipt / NFC-e / maquineta / PIX comprovante
   let bestAmount = 0;
-  const decimalMoneyRegex = /(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*[.,]\d{2}|\d+[.,]\d{2})/;
-  const spacedMoneyRegex = /(?:R\$\s*)?(\d+)\s+(\d{2})\b/;
+  const decimalMoneyRegex = /(?:US\$|R\$|[€$])?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+[.,]\d{2})/g;
+  const spacedMoneyRegex = /(?:US\$|R\$|[€$])?\s*(\d+)\s+(\d{2})\b/;
 
   // Normalize decimal spaces in lines like "39 , 65" -> "39,65"
   const normLines = lines.map((l) => l.replace(/(\d)\s*([.,])\s*(\d{2})\b/g, '$1$2$3'));
 
-  // Priority 1: explicit total/payment lines (ignore "Qtde. Total Itens")
+  // Priority 1: explicit total/payment lines (ignore "Qtde. Total Itens", tolerant to OCR V/U/W)
   const totalCandidates = [];
   for (let i = 0; i < normLines.length; i++) {
     const line = normLines[i];
-    if (/qtde|qtd\.?|quantidade|total\s+itens|total\s+de\s+itens|troco|desconto/i.test(line)) {
+    if (/qtde|qtd\.?|quantidade|total\s*(?:de\s*)?itens|troco|desconto|tributos|lei\s*12\.?741/i.test(line)) {
       continue;
     }
-    const isTotalLine =
-      /valor\s*total|total\s*(?:a\s*pagar|pago|r\$|geral|compra|cupom)|valor\s*(?:pago|a\s*pagar|da\s*compra|pix)|cart[aã]o\s*(?:de\s*)?(?:d[eé]bito|cr[eé]dito)|^total\b/i.test(line);
-    if (!isTotalLine) continue;
+    const isStrongTotal =
+      /[vuw]a[l1i]or\s*tota[l1i]|tota[l1i]\s*(?:a\s*pagar|pago|r\$|geral|compra|cupom)|[vuw]a[l1i]or\s*(?:a\s*pagar|pago|da\s*compra|pix)|^tota[l1i]\b/i.test(line);
+    const isPaymentLine =
+      /cart[aã]o\s*(?:de\s*)?(?:d[eé]bito|cr[eé]dito)?|d[eé]bito|cr[eé]dito|dinheiro|pix\b/i.test(line);
+    if (!isStrongTotal && !isPaymentLine) continue;
 
-    // Look for decimal currency value on the same line
-    const mDec = line.match(decimalMoneyRegex);
-    if (mDec) {
-      const val = parseBRNumber(mDec[1]);
+    // Look for ALL decimal currency values on the same line and pick the LAST one (real total)
+    const decMatches = [...line.matchAll(decimalMoneyRegex)];
+    if (decMatches.length > 0) {
+      const val = parseBRNumber(decMatches[decMatches.length - 1][1]);
       if (val > 0 && val < 500000) {
-        totalCandidates.push({ val, priority: /valor\s*total|total\s*(?:a\s*pagar|pago|r\$)/i.test(line) ? 3 : 2, index: i });
+        totalCandidates.push({
+          val,
+          priority: isStrongTotal ? 3 : 2,
+          index: i,
+        });
         continue;
       }
     }
@@ -294,61 +300,83 @@ export function parseReceiptOrStatementDeterministic(ocrText, options = {}) {
     if (mSpaced) {
       const val = Number.parseFloat(`${mSpaced[1]}.${mSpaced[2]}`);
       if (val > 0 && val < 500000) {
-        totalCandidates.push({ val, priority: 2, index: i });
+        totalCandidates.push({ val, priority: isStrongTotal ? 2 : 1, index: i });
         continue;
       }
     }
 
     // Fallback: integer-only OCR where thermal comma vanished (e.g. "Valor Total R$ 3965")
-    const mInt = line.match(/(?:R\$\s*)?(\d{3,6})\b/);
-    if (mInt) {
-      const rawInt = Number.parseInt(mInt[1], 10);
-      if (rawInt >= 100 && rawInt < 1000000) {
-        const asCents = Number((rawInt / 100).toFixed(2));
-        totalCandidates.push({ val: asCents, priority: 1, index: i });
+    if (isStrongTotal) {
+      const mInt = line.match(/(?:R\$\s*)?(\d{3,6})\b/);
+      if (mInt) {
+        const rawInt = Number.parseInt(mInt[1], 10);
+        if (rawInt >= 100 && rawInt < 1000000) {
+          totalCandidates.push({ val: Number((rawInt / 100).toFixed(2)), priority: 1, index: i });
+        }
       }
     }
   }
 
+  // Also collect all valid decimal values in the document (to catch missed total labels)
+  const normalizedText = text.replace(/(\d)\s*([.,])\s*(\d{2})\b/g, '$1$2$3');
+  const allDocMoney = [...normalizedText.matchAll(/(?:US\$|R\$|[€$])?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+[.,]\d{2})/g)]
+    .map((m) => parseBRNumber(m[1]))
+    .filter((v) => v > 0 && v < 500000);
+  const maxDocValue = allDocMoney.length > 0 ? Math.max(...allDocMoney) : 0;
+
   if (totalCandidates.length > 0) {
-    // Prefer highest priority; on tie, prefer bottom-most line on receipt (real total)
-    totalCandidates.sort((a, b) => (b.priority - a.priority) || (b.index - a.index));
+    // Prefer highest priority; on tie, prefer larger value or bottom-most line on receipt
+    totalCandidates.sort((a, b) => (b.priority - a.priority) || (b.val - a.val) || (b.index - a.index));
     bestAmount = totalCandidates[0].val;
   }
 
-  // Priority 2: largest currency value in document with decimal cents
-  if (bestAmount <= 0) {
-    const normalizedText = text.replace(/(\d)\s*([.,])\s*(\d{2})\b/g, '$1$2$3');
-    const allMoney = normalizedText.match(/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2})/g) || [];
-    for (const token of allMoney) {
-      const val = parseBRNumber(token);
-      if (val > bestAmount && val < 500000) bestAmount = val;
-    }
+  // If no total line matched OR total line caught a tiny OCR fragment (< largest item on receipt)
+  if (bestAmount <= 0 || (maxDocValue > 0 && bestAmount < maxDocValue * 0.4 && totalCandidates[0]?.priority < 3)) {
+    bestAmount = maxDocValue;
   }
 
-  // Guess establishment name (first meaningful non-header line)
+  // Guess establishment name (clean, non-header, non-table, non-garbage line)
+  const noiseLineRegex =
+    /cnpj|cpf|nota\s*fiscal|nfce|nfc-e|danfe|via\s*cliente|via\s*consumidor|via\s*estabelecimento|comprovante|documento\s*auxiliar|cupom|operadora|stone|cielo|rede|pagseguro|mercado\s*pago|sumup|getnet|sicoob|sicredi|nubank|itau|itaú|bradesco|santander|inter|caixa|banco|codigo|c[oó]digo|descri[cç][aã]o|descricad|\bqnt\b|\bqtd\b|\bqtde\b|\bunit\b|vl\.?\s*item|vl\.?\s*un|valor\s*total|total\s*a\s*pagar|forma\s*de\s*pagamento|consulta\s*pela\s*chave|consumidor|fazenda/i;
+
   let title = '';
-  for (const line of lines.slice(0, 8)) {
-    if (/cnpj|cpf|nota fiscal|nfce|nfc-e|danfe|via cliente|via estabelecimento|comprovante|documento auxiliar|cupom|operadora|stone|cielo|rede|pagseguro|mercado pago|sumup|getnet|sicoob|sicredi|nubank|itau|itaú|bradesco|santander|inter|caixa|banco/i.test(line)) {
-      continue;
-    }
-    if (line.replace(/[^\p{L}]/gu, '').length >= 3) {
-      title = line.replace(/\s+/g, ' ').trim().slice(0, 60);
-      break;
-    }
-  }
-  if (!title) {
-    title = lines[0]?.slice(0, 60) || 'Estabelecimento não identificado';
+  for (const line of lines.slice(0, 10)) {
+    if (noiseLineRegex.test(line)) continue;
+    // Skip lines that start with item numbers / barcodes (e.g. "001 110 EMP CARNE")
+    if (/^\d{3,}/.test(line)) continue;
+    // Filter out OCR garbage (excessive punctuation/symbols like "PV || Es / /B i=")
+    const cleaned = line.replace(/\s+/g, ' ').trim();
+    const lettersOnly = cleaned.replace(/[^\p{L}]/gu, '');
+    const symbolsCount = (cleaned.match(/[|/\\=_~^<>{}[\]]/g) || []).length;
+    const isReadable =
+      lettersOnly.length >= 5 &&
+      lettersOnly.length / Math.max(cleaned.length, 1) >= 0.55 &&
+      symbolsCount === 0;
+    if (!isReadable) continue;
+    // Must contain at least one word with 4+ letters (avoids "pmo fa o")
+    if (!/\p{L}{4,}/u.test(cleaned)) continue;
+
+    title = cleaned.slice(0, 60);
+    break;
   }
 
   const isIncome = /comprovante de recebimento|pix recebido|dep[oó]sito realizado/i.test(text);
+  const detectedCategory = guessCategory(`${title} ${text}`, isIncome ? 'income' : 'expense');
+
+  if (!title) {
+    title = isIncome
+      ? 'Recebimento'
+      : detectedCategory && detectedCategory !== 'Outros'
+      ? `Compra em ${detectedCategory}`
+      : 'Nota Fiscal';
+  }
 
   return [
     {
       type: isIncome ? 'income' : 'expense',
       title,
       amount: Number((bestAmount || 0).toFixed(2)),
-      category: guessCategory(`${title} ${text}`, isIncome ? 'income' : 'expense'),
+      category: detectedCategory,
       date: globalDate,
       time: globalTime,
       payment_method: globalPayment,

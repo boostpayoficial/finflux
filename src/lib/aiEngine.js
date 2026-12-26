@@ -110,7 +110,8 @@ async function preprocessImageForOCR(file) {
   if (typeof document === 'undefined' || !file) return file;
   try {
     const bitmap = await createImageBitmap(file);
-    const maxDim = 1280;
+    // Keep 1800px max dimension so small thermal receipt fonts remain crisp for Tesseract
+    const maxDim = 1800;
     const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
     const width = Math.max(1, Math.round(bitmap.width * scale));
     const height = Math.max(1, Math.round(bitmap.height * scale));
@@ -121,11 +122,12 @@ async function preprocessImageForOCR(file) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return file;
 
-    ctx.filter = 'grayscale(1) contrast(1.25)';
+    // Plain grayscale preserves subtle thermal ink better than aggressive contrast clipping
+    ctx.filter = 'grayscale(1)';
     ctx.drawImage(bitmap, 0, 0, width, height);
     bitmap.close?.();
 
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
     return blob || file;
   } catch {
     return file;
@@ -151,6 +153,8 @@ export async function runImageOCR(imageFileOrUrl, onStage) {
   });
 
   try {
+    // PSM 6 (single uniform block) avoids scrambling receipt columns & background clutter
+    await ocrWorker.setParameters({ tessedit_pageseg_mode: '6' });
     const { data } = await ocrWorker.recognize(optimized);
     return String(data?.text || '').trim();
   } finally {
