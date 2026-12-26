@@ -259,11 +259,14 @@ export default function DashboardView({
                     formatter={(value) => formatBRL(value)}
                     contentStyle={{
                       backgroundColor: '#0f172a',
-                      border: '1px solid rgba(148,163,184,0.2)',
+                      border: '1px solid rgba(148,163,184,0.25)',
                       borderRadius: '12px',
                       fontSize: '12px',
                       color: '#f8fafc',
+                      boxShadow: '0 10px 25px rgba(0,0,0,0.45)',
                     }}
+                    itemStyle={{ color: '#f8fafc', fontWeight: 600 }}
+                    labelStyle={{ color: '#94a3b8', fontWeight: 500 }}
                   />
                 </PieChart>
               </ResponsiveContainer>
@@ -318,13 +321,17 @@ export default function DashboardView({
                 <Tooltip
                   formatter={(value) => [formatBRL(value), 'Gasto']}
                   labelFormatter={(label) => `Dia ${label}`}
+                  cursor={{ fill: 'rgba(148,163,184,0.08)' }}
                   contentStyle={{
                     backgroundColor: '#0f172a',
-                    border: '1px solid rgba(148,163,184,0.2)',
+                    border: '1px solid rgba(148,163,184,0.25)',
                     borderRadius: '12px',
                     fontSize: '12px',
                     color: '#f8fafc',
+                    boxShadow: '0 10px 25px rgba(0,0,0,0.45)',
                   }}
+                  itemStyle={{ color: '#34d399', fontWeight: 600 }}
+                  labelStyle={{ color: '#94a3b8', fontWeight: 500 }}
                 />
                 <Bar dataKey="expense" fill="#10b981" radius={[4, 4, 0, 0]} />
               </BarChart>
