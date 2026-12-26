@@ -1,16 +1,17 @@
 /**
- * Client-side Local AI Engine:
- * 1. OCR via Tesseract.js (por+eng, runs in WASM WebWorker, works on every mobile browser)
- * 2. Local LLM via @huggingface/transformers: onnx-community/Qwen2.5-0.5B-Instruct (q4 quantized, ~400MB < 1GB)
- *    - Downloaded automatically in background on first load
- *    - Cached permanently in browser Cache API by Transformers.js
- *    - Zero images or financial text sent to external AI servers!
+ * Client-side Local AI Engine (Zero UI Freeze Architecture):
+ * 1. Image preprocessing: downscales high-MP camera photos to max 1280px + grayscale
+ *    before OCR (4-5x faster, drastically lower RAM, better thermal receipt accuracy).
+ * 2. OCR via Tesseract.js (runs in its own WebWorker WASM, por+eng).
+ * 3. Fast deterministic Brazilian parser runs FIRST for instant receipt/statement extraction.
+ * 4. Local LLM (onnx-community/Qwen2.5-0.5B-Instruct, q4) runs exclusively inside a
+ *    dedicated Web Worker (`aiWorker.js`) with WASM threads capped at max 2 so the browser
+ *    and OS NEVER freeze on desktops or budget mobile phones!
  */
 import { createWorker } from 'tesseract.js';
 import {
   guessCategory,
   guessPaymentMethod,
-  parseBRNumber,
   parseReceiptOrStatementDeterministic,
   reconcileReceiptAmount,
 } from './receiptParser.js';
@@ -18,137 +19,128 @@ import { formatBRL, formatShortDate } from './format.js';
 
 export const MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
 
-let llmPipeline = null;
+let worker = null;
+let workerReady = false;
 let initPromise = null;
+let msgCounter = 0;
+const pendingRequests = new Map();
+let progressListeners = new Set();
 
-function detectDevice() {
-  if (typeof navigator !== 'undefined' && navigator.gpu) {
-    return { device: 'webgpu', dtype: 'q4' };
+function getWorker() {
+  if (!worker) {
+    worker = new Worker(new URL('./aiWorker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = (event) => {
+      const { id, type, payload, ok, text, error } = event.data || {};
+      if (type === 'progress') {
+        if (payload?.status === 'ready') workerReady = true;
+        for (const fn of progressListeners) fn(payload);
+        return;
+      }
+      if (id && pendingRequests.has(id)) {
+        const { resolve, reject } = pendingRequests.get(id);
+        pendingRequests.delete(id);
+        if (ok) resolve(text);
+        else reject(new Error(error || 'Erro na IA local'));
+      }
+    };
+    worker.onerror = (err) => {
+      for (const { reject } of pendingRequests.values()) {
+        reject(new Error(err?.message || 'Worker de IA encontrou um erro'));
+      }
+      pendingRequests.clear();
+    };
   }
-  return { device: 'wasm', dtype: 'q4' };
+  return worker;
+}
+
+function callWorker(type, payload, timeoutMs = 45000) {
+  return new Promise((resolve, reject) => {
+    const id = ++msgCounter;
+    const timer = setTimeout(() => {
+      if (pendingRequests.has(id)) {
+        pendingRequests.delete(id);
+        reject(new Error('Tempo limite da IA local excedido'));
+      }
+    }, timeoutMs);
+
+    pendingRequests.set(id, {
+      resolve: (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      reject: (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    });
+
+    getWorker().postMessage({ id, type, payload });
+  });
 }
 
 /**
- * Loads the local LLM into browser cache (or directly from cache if already downloaded).
- * Reports exact progress via onProgress callback.
+ * Loads the local LLM inside a dedicated Web Worker (off main thread).
  */
 export async function initLocalLLM(onProgress) {
-  if (llmPipeline) {
+  if (onProgress) progressListeners.add(onProgress);
+  if (workerReady) {
     onProgress?.({ status: 'ready', progress: 100, loaded: 0, total: 0, stage: 'IA pronta no dispositivo' });
-    return llmPipeline;
+    return true;
   }
   if (initPromise) return initPromise;
 
-  initPromise = (async () => {
-    try {
-      onProgress?.({
-        status: 'downloading',
-        progress: 2,
-        loaded: 0,
-        total: 0,
-        stage: 'Inicializando motor de IA local...',
-      });
-
-      const { pipeline, env } = await import('@huggingface/transformers');
-      env.allowLocalModels = false;
-      env.useBrowserCache = true;
-
-      const fileProgress = new Map();
-      const { device, dtype } = detectDevice();
-
-      const progressCallback = (info) => {
-        if (!info) return;
-        const fileKey = info.file || 'model';
-
-        if (info.status === 'progress' && info.total > 0) {
-          fileProgress.set(fileKey, {
-            loaded: info.loaded || 0,
-            total: info.total || 0,
-          });
-          let totalLoaded = 0;
-          let totalSize = 0;
-          for (const val of fileProgress.values()) {
-            totalLoaded += val.loaded;
-            totalSize += val.total;
-          }
-          const pct = totalSize > 0
-            ? Math.min(97, Math.max(3, Math.round((totalLoaded / totalSize) * 100)))
-            : Math.round(info.progress || 5);
-
-          onProgress?.({
-            status: 'downloading',
-            progress: pct,
-            loaded: totalLoaded,
-            total: totalSize,
-            file: fileKey.split('/').pop(),
-            stage: `Baixando modelo local (${fileKey.split('/').pop()})...`,
-          });
-        } else if (info.status === 'initiate') {
-          onProgress?.({
-            status: 'downloading',
-            progress: Math.max(3, Math.round(info.progress || 3)),
-            loaded: 0,
-            total: 0,
-            stage: `Conectando ao cache local...`,
-          });
-        } else if (info.status === 'done') {
-          onProgress?.({
-            status: 'loading',
-            progress: 96,
-            loaded: 0,
-            total: 0,
-            stage: 'Carregando modelo na memória...',
-          });
-        }
-      };
-
-      try {
-        llmPipeline = await pipeline('text-generation', MODEL_ID, {
-          dtype,
-          device,
-          progress_callback: progressCallback,
-        });
-      } catch (webgpuErr) {
-        console.warn('[AI] Fallback para WASM:', webgpuErr);
-        llmPipeline = await pipeline('text-generation', MODEL_ID, {
-          dtype: 'q4',
-          device: 'wasm',
-          progress_callback: progressCallback,
-        });
-      }
-
-      onProgress?.({
-        status: 'ready',
-        progress: 100,
-        loaded: 0,
-        total: 0,
-        stage: 'Ambiente de IA pronto!',
-      });
-
-      return llmPipeline;
-    } catch (err) {
+  initPromise = callWorker('init', {}, 10 * 60 * 1000)
+    .then(() => {
+      workerReady = true;
+      return true;
+    })
+    .catch((err) => {
       initPromise = null;
-      onProgress?.({
-        status: 'error',
-        progress: 0,
-        loaded: 0,
-        total: 0,
-        stage: 'Falha ao baixar o modelo local.',
-        error: err?.message || String(err),
-      });
       throw err;
-    }
-  })();
+    });
 
   return initPromise;
+}
+
+/**
+ * Downscales large phone camera photos (12MP+) to max 1280px and boosts contrast
+ * for faster, lighter, and more accurate OCR on thermal receipts.
+ */
+async function preprocessImageForOCR(file) {
+  if (typeof document === 'undefined' || !file) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxDim = 1280;
+    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+
+    ctx.filter = 'grayscale(1) contrast(1.25)';
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close?.();
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    return blob || file;
+  } catch {
+    return file;
+  }
 }
 
 /**
  * Extracts text from a receipt or bank statement image using Tesseract.js OCR (por+eng).
  */
 export async function runImageOCR(imageFileOrUrl, onStage) {
+  onStage?.('Otimizando imagem...');
+  const optimized = await preprocessImageForOCR(imageFileOrUrl);
+
   onStage?.('Lendo texto da imagem...');
-  const worker = await createWorker(['por', 'eng'], 1, {
+  const ocrWorker = await createWorker(['por', 'eng'], 1, {
     logger: (m) => {
       if (m.status === 'recognizing text') {
         onStage?.(`Reconhecendo texto (${Math.round((m.progress || 0) * 100)}%)...`);
@@ -159,16 +151,19 @@ export async function runImageOCR(imageFileOrUrl, onStage) {
   });
 
   try {
-    const { data } = await worker.recognize(imageFileOrUrl);
+    const { data } = await ocrWorker.recognize(optimized);
     return String(data?.text || '').trim();
   } finally {
-    await worker.terminate();
+    await ocrWorker.terminate();
   }
 }
 
 /**
- * Uses the local browser LLM to structure OCR text into transaction(s),
- * validated & merged with deterministic Brazilian receipt/statement parsing.
+ * Fast, non-blocking receipt/statement analyzer:
+ * 1. Runs OCR on the downscaled image.
+ * 2. Runs the deterministic Brazilian parser FIRST (instant & accurate for NFC-e, maquineta, PIX, statements).
+ * 3. Only invokes the local LLM worker when needed (e.g. missing amount or ambiguous title),
+ *    preventing unnecessary heavy CPU usage on mobile & laptops!
  */
 export async function analyzeReceiptImage(imageFile, onStage) {
   const ocrText = await runImageOCR(imageFile, onStage);
@@ -176,39 +171,48 @@ export async function analyzeReceiptImage(imageFile, onStage) {
     throw new Error('Não foi possível ler texto nítido na imagem. Tente uma foto mais iluminada e focada.');
   }
 
-  onStage?.('Organizando dados com a IA local...');
+  onStage?.('Organizando dados...');
   const fallbackItems = parseReceiptOrStatementDeterministic(ocrText);
 
-  if (!llmPipeline) {
+  // If deterministic parser already got a crisp receipt/statement with valid amount(s),
+  // return immediately — zero unnecessary LLM CPU burn!
+  const hasStrongResult =
+    fallbackItems.length > 0 &&
+    fallbackItems.every((i) => i.amount > 0 && i.title && i.title.length >= 3);
+
+  if (hasStrongResult || !workerReady) {
     return { ocrText, items: fallbackItems };
   }
 
+  // Fallback to local LLM inside Web Worker only when OCR text is ambiguous
+  onStage?.('Refinando com IA local...');
   try {
-    // Preserve both header (establishment name/CNPJ) AND bottom (total/payment/date) on long receipts
     const llmText =
       ocrText.length > 1800
         ? `${ocrText.slice(0, 700)}\n...\n${ocrText.slice(-1100)}`
         : ocrText;
 
-    const prompt = [
+    const rawReply = await callWorker(
+      'generate',
       {
-        role: 'system',
-        content:
-          'Você é um extrator financeiro brasileiro. Leia o texto OCR de uma nota fiscal, comprovante de cartão/PIX ou extrato bancário e responda SOMENTE com um array JSON válido. IMPORTANTE: valores no Brasil usam vírgula para centavos (ex: "R$ 39,65" deve virar 39.65 e NUNCA 3965). Cada item deve ter: {"type":"expense" ou "income","title":"estabelecimento","amount":numero_decimal,"category":"Alimentação|Mercado|Transporte|Moradia|Saúde|Lazer|Educação|Compras|Assinaturas|Contas|Salário|Lucro|Pró-labore|Outros","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}. Sem explicações.',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Extrator financeiro brasileiro. Responda SOMENTE um array JSON: [{"type":"expense","title":"nome","amount":39.65,"category":"Mercado","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"debit"}]. Valores usam ponto decimal (39,65 -> 39.65).',
+          },
+          {
+            role: 'user',
+            content: llmText,
+          },
+        ],
+        maxNewTokens: 120,
+        doSample: false,
+        temperature: 0.0,
       },
-      {
-        role: 'user',
-        content: `Texto OCR:\n${llmText}`,
-      },
-    ];
+      25000
+    );
 
-    const output = await llmPipeline(prompt, {
-      max_new_tokens: 320,
-      do_sample: false,
-      temperature: 0.0,
-    });
-
-    const rawReply = output?.[0]?.generated_text?.at(-1)?.content || '';
     const jsonMatch = rawReply.match(/\[[\s\S]*\]/);
     if (jsonMatch) {
       const parsed = JSON.parse(jsonMatch[0]);
@@ -249,15 +253,14 @@ export async function analyzeReceiptImage(imageFile, onStage) {
       }
     }
   } catch (err) {
-    console.warn('[AI] Usando parser determinístico como reforço:', err);
+    console.warn('[AI] Fallback determinístico mantido:', err);
   }
 
   return { ocrText, items: fallbackItems };
 }
 
 /**
- * Generates a rich Portuguese financial summary for a given period using the local LLM.
- * Combines real computed metrics with LLM strategic insights and recommendations.
+ * Generates a rich Portuguese financial summary inside the Web Worker (non-blocking).
  */
 export async function generateFinancialSummary(stats, periodLabel) {
   const {
@@ -274,7 +277,8 @@ export async function generateFinancialSummary(stats, periodLabel) {
     biggestExpense,
   } = stats;
 
-  const topList = topCategories.slice(0, 5)
+  const topList = topCategories
+    .slice(0, 5)
     .map((c) => `- ${c.category}: ${formatBRL(c.total)} (${c.percent}%)`)
     .join('\n');
 
@@ -287,7 +291,9 @@ export async function generateFinancialSummary(stats, periodLabel) {
     `- **Saldo líquido:** ${formatBRL(balance)} ${balance >= 0 ? '✅' : '⚠️'}`,
     `- **Média diária de gastos:** ${formatBRL(dailyAverageExpense)}`,
     totalIncome > 0 ? `- **Taxa de economia:** ${savingsRate}%` : null,
-    biggestExpense ? `- **Maior gasto:** ${biggestExpense.title} (${formatBRL(biggestExpense.amount)} em ${formatShortDate(biggestExpense.date)})` : null,
+    biggestExpense
+      ? `- **Maior gasto:** ${biggestExpense.title} (${formatBRL(biggestExpense.amount)} em ${formatShortDate(biggestExpense.date)})`
+      : null,
     '',
     topCategories.length > 0 ? `### Principais Categorias de Gasto\n${topList}` : '',
   ]
@@ -298,41 +304,32 @@ export async function generateFinancialSummary(stats, periodLabel) {
     return `${structuredHeader}\n\nAinda não há lançamentos registrados neste período. Suba uma foto de nota fiscal, comprovante ou extrato (ou adicione manualmente) para receber uma análise detalhada da IA.`;
   }
 
-  // Generate personalized commentary via local LLM
   let aiCommentary = '';
-  if (llmPipeline) {
+  if (workerReady) {
     try {
-      const prompt = [
+      aiCommentary = await callWorker(
+        'generate',
         {
-          role: 'system',
-          content:
-            'Você é um consultor financeiro pessoal brasileiro objetivo e prático. Escreva em português do Brasil, em até 3 parágrafos curtos com dicas práticas, sem repetir tabelas. Seja encorajador e realista.',
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Consultor financeiro pessoal brasileiro. Responda em português em 2 parágrafos curtos com 2 dicas práticas, sem repetir tabelas.',
+            },
+            {
+              role: 'user',
+              content: `Período: ${periodLabel} (${days} dias). Entradas: ${formatBRL(totalIncome)}. Saídas: ${formatBRL(totalExpense)}. Saldo: ${formatBRL(balance)}. Economia: ${savingsRate}%. Média diária: ${formatBRL(dailyAverageExpense)}. Top categorias: ${topCategories.slice(0, 3).map((c) => `${c.category} ${c.percent}%`).join(', ') || 'nenhuma'}.`,
+            },
+          ],
+          maxNewTokens: 130,
+          doSample: true,
+          temperature: 0.35,
+          topP: 0.9,
         },
-        {
-          role: 'user',
-          content: `Analise o período ${periodLabel} (${days} dias):
-Entradas: ${formatBRL(totalIncome)}
-Saídas: ${formatBRL(totalExpense)}
-Saldo: ${formatBRL(balance)}
-Taxa de economia: ${savingsRate}%
-Média diária de gastos: ${formatBRL(dailyAverageExpense)}
-Top categorias: ${topCategories.slice(0, 4).map((c) => `${c.category} ${formatBRL(c.total)} (${c.percent}%)`).join(', ') || 'nenhuma'}
-Maior gasto: ${biggestExpense ? `${biggestExpense.title} ${formatBRL(biggestExpense.amount)}` : 'nenhum'}
-
-Dê um diagnóstico claro e 2 recomendações práticas para melhorar o próximo período.`,
-        },
-      ];
-
-      const output = await llmPipeline(prompt, {
-        max_new_tokens: 240,
-        do_sample: true,
-        temperature: 0.4,
-        top_p: 0.9,
-      });
-
-      aiCommentary = String(output?.[0]?.generated_text?.at(-1)?.content || '').trim();
+        30000
+      );
     } catch (err) {
-      console.warn('[AI Summary] Fallback textual:', err);
+      console.warn('[AI Summary] Fallback analítico rápido:', err);
     }
   }
 
