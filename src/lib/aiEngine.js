@@ -260,6 +260,34 @@ export async function analyzeReceiptImage(imageFile, onStage) {
 }
 
 /**
+ * Instant, zero-OCR client-side PDF bank statement & invoice analyzer.
+ * Supports multi-page PDFs and up to 500 transactions per file.
+ */
+export async function analyzeStatementPDF(pdfFile, onStage) {
+  const { extractTextFromPDF } = await import('./pdfExtractor.js');
+  const { text, pageCount } = await extractTextFromPDF(pdfFile, onStage);
+
+  if (!text || text.length < 10) {
+    throw new Error(
+      'Este PDF parece ser apenas uma imagem escaneada (sem texto selecionável). Envie um print da tela ou o PDF original gerado pelo banco.'
+    );
+  }
+
+  onStage?.(`Identificando lançamentos em ${pageCount} ${pageCount === 1 ? 'página' : 'páginas'}...`);
+  const items = parseReceiptOrStatementDeterministic(text, {
+    forceStatement: true,
+    maxItems: 500,
+    sourceOverride: 'statement_ai',
+  });
+
+  if (!items.length) {
+    throw new Error('Não encontramos transações com valores monetários neste PDF.');
+  }
+
+  return { ocrText: text, items, pageCount };
+}
+
+/**
  * Generates a rich Portuguese financial summary inside the Web Worker (non-blocking).
  */
 export async function generateFinancialSummary(stats, periodLabel) {

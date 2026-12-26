@@ -113,8 +113,9 @@ export function reconcileReceiptAmount(rawLlmAmount, fallbackAmount, ocrText) {
   return Number(num.toFixed(2));
 }
 
-export function extractDateFromText(text) {
+export function extractDateFromText(text, fallbackYear = null) {
   const today = getTodayStr();
+  const defaultYear = fallbackYear || today.slice(0, 4);
   // DD/MM/YYYY or DD-MM-YYYY
   const m1 = String(text || '').match(/\b(0?[1-9]|[12]\d|3[01])[\/\-](0?[1-9]|1[0-2])[\/\-](20\d{2}|\d{2})\b/);
   if (m1) {
@@ -127,6 +128,11 @@ export function extractDateFromText(text) {
   const m2 = String(text || '').match(/\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/);
   if (m2) {
     return `${m2[1]}-${m2[2]}-${m2[3]}`;
+  }
+  // DD/MM without year (very common in Brazilian bank PDF statements!)
+  const m3 = String(text || '').match(/\b(0?[1-9]|[12]\d|3[01])\/(0?[1-9]|1[0-2])\b/);
+  if (m3) {
+    return `${defaultYear}-${m3[2].padStart(2, '0')}-${m3[1].padStart(2, '0')}`;
   }
   return today;
 }
@@ -147,7 +153,8 @@ function isStatementText(text) {
  * Deterministic Brazilian receipt/statement parser used as validation & fallback
  * alongside the local browser LLM.
  */
-export function parseReceiptOrStatementDeterministic(ocrText) {
+export function parseReceiptOrStatementDeterministic(ocrText, options = {}) {
+  const { forceStatement = false, maxItems = 25, sourceOverride = null } = options;
   const text = String(ocrText || '').trim();
   if (!text) return [];
 
@@ -157,34 +164,76 @@ export function parseReceiptOrStatementDeterministic(ocrText) {
     .filter((l) => l.length > 1);
 
   const globalDate = extractDateFromText(text);
+  const statementYear = (text.match(/\b(20\d{2})\b/) || [])[1] || globalDate.slice(0, 4);
   const globalTime = extractTimeFromText(text);
   const globalPayment = guessPaymentMethod(text);
 
-  // Check if it looks like a bank statement screenshot with multiple entries
-  if (isStatementText(text)) {
+  // Check if it looks like a bank statement (or PDF forced statement mode)
+  if (forceStatement || isStatementText(text)) {
     const items = [];
-    const moneyRegex = /([+-]?)\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2})/g;
+    // Matches "+/- R$ 1.234,56" OR "1.234,56 D/C" OR "1.234,56 +/-"
+    const moneyRegex = /([+-]?)\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2})(?:\s*([DCdc+-]))?/g;
+    let lastSeenDate = globalDate;
 
     for (const line of lines) {
-      if (/saldo anterior|saldo atual|saldo dispon[ií]vel|total geral|limite/i.test(line)) {
+      // Skip common bank statement summary/header/footer noise
+      if (
+        /saldo\s*(?:anterior|atual|dispon[ií]vel|do\s*dia|final|parcial|inicial|total|bloqueado|em\s*conta)|total\s*(?:geral|de\s*entradas|de\s*sa[ií]das|da\s*fatura|dos\s*lan[cç]amentos)|limite\s*(?:dispon[ií]vel|total|da\s*conta|de\s*cr[eé]dito)|p[aá]gina\s*\d|extrato\s*de\s*conta|ouvidoria|sac\s*0800|atendimento\s*0800|cnpj\s*:|cpf\s*:/i.test(
+          line
+        )
+      ) {
         continue;
       }
-      const match = [...line.matchAll(moneyRegex)].pop();
-      if (!match) continue;
+
+      // Track current date header when PDFs print date once per section
+      if (/\b(0?[1-9]|[12]\d|3[01])[\/\-](0?[1-9]|1[0-2])(?:[\/\-](20\d{2}|\d{2}))?\b/.test(line)) {
+        lastSeenDate = extractDateFromText(line, statementYear);
+      }
+
+      const allMatches = [...line.matchAll(moneyRegex)];
+      if (!allMatches.length) continue;
+
+      // On statements with a running balance column on the far right (2+ values on same line),
+      // prefer the transaction amount (first/second-to-last) rather than trailing balance when obvious
+      const match =
+        allMatches.length >= 2 && /\b(?:pix|ted|doc|compra|pagamento|deb|cred|transf|tarifa|saque)\b/i.test(line)
+          ? allMatches[0]
+          : allMatches[allMatches.length - 1];
+
       const value = parseBRNumber(match[2]);
       if (value <= 0 || value > 500000) continue;
 
-      const sign = match[1];
-      const isIncome =
-        sign === '+' ||
-        /recebido|cr[eé]dito em conta|sal[aá]rio|dep[oó]sito|reembolso|estorno|rendimento|entrada/i.test(line);
+      const prefixSign = match[1] || '';
+      const suffixFlag = (match[3] || '').toUpperCase();
+
+      const explicitIncome =
+        prefixSign === '+' ||
+        suffixFlag === '+' ||
+        suffixFlag === 'C' ||
+        /recebid[oa]|cr[eé]dito\s*em\s*conta|sal[aá]rio|dep[oó]sito|reembolso|estorno|rendimento|resgate|entrada/i.test(line);
+
+      const explicitExpense =
+        prefixSign === '-' ||
+        suffixFlag === '-' ||
+        suffixFlag === 'D' ||
+        /enviad[oa]|compra|pagamento|d[eé]bito|tarifa|saque|fatura|boleto\s*pago|sa[ií]da/i.test(line);
+
+      const isIncome = explicitIncome && !/pix\s*enviad|transfer[eê]ncia\s*enviad/i.test(line)
+        ? true
+        : explicitExpense
+        ? false
+        : false;
+
       const cleanTitle = line
         .replace(match[0], '')
         .replace(/R\$/gi, '')
         .replace(/^\d{2}\/\d{2}(?:\/\d{2,4})?\s*/, '')
+        .replace(/^\d{2}:\d{2}(?::\d{2})?\s*/, '')
+        .replace(/\b[DC]\s*$/i, '')
+        .replace(/[-–|•]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
-        .slice(0, 60);
+        .slice(0, 70);
 
       if (cleanTitle.length < 2) continue;
 
@@ -193,16 +242,16 @@ export function parseReceiptOrStatementDeterministic(ocrText) {
         title: cleanTitle,
         amount: Number(value.toFixed(2)),
         category: guessCategory(cleanTitle, isIncome ? 'income' : 'expense'),
-        date: extractDateFromText(line) || globalDate,
-        time: extractTimeFromText(line) || globalTime,
+        date: lastSeenDate || globalDate,
+        time: extractTimeFromText(line) || '',
         payment_method: guessPaymentMethod(line) !== 'other' ? guessPaymentMethod(line) : globalPayment,
-        source: 'statement_ai',
-        notes: 'Extraído de extrato via IA local',
+        source: sourceOverride || 'statement_ai',
+        notes: forceStatement ? 'Extraído de extrato PDF' : 'Extraído de extrato via IA local',
       });
     }
 
     if (items.length > 0) {
-      return items.slice(0, 25);
+      return items.slice(0, maxItems);
     }
   }
 

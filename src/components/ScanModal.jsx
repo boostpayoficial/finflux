@@ -10,14 +10,16 @@ import {
   AlertTriangle,
   RefreshCw,
   Sparkles,
+  FileText,
 } from 'lucide-react';
 import { useAI } from '../context/AIContext.jsx';
-import { analyzeReceiptImage } from '../lib/aiEngine.js';
+import { analyzeReceiptImage, analyzeStatementPDF } from '../lib/aiEngine.js';
 import { apiRequest } from '../lib/api.js';
 import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
+  formatBRL,
   formatBytes,
 } from '../lib/format.js';
 
@@ -26,6 +28,7 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
   const fileInputRef = useRef(null);
 
   const [previewUrl, setPreviewUrl] = useState(null);
+  const [pdfInfo, setPdfInfo] = useState(null);
   const [processing, setProcessing] = useState(false);
   const [processStage, setProcessStage] = useState('');
   const [ocrText, setOcrText] = useState('');
@@ -37,6 +40,7 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
 
   const reset = () => {
     setPreviewUrl(null);
+    setPdfInfo(null);
     setProcessing(false);
     setProcessStage('');
     setOcrText('');
@@ -52,7 +56,13 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!isReady) {
+
+    const isPDF =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
+    // Photos still require the local AI model to finish downloading;
+    // PDFs with selectable text extract directly in the browser without blocking.
+    if (!isPDF && !isReady) {
       setError('Aguarde o download da IA local finalizar antes de enviar fotos.');
       return;
     }
@@ -60,18 +70,27 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
     setError('');
     setItems([]);
     setOcrText('');
-    setPreviewUrl(URL.createObjectURL(file));
     setProcessing(true);
 
     try {
-      const result = await analyzeReceiptImage(file, (msg) => setProcessStage(msg));
+      let result;
+      if (isPDF) {
+        setPreviewUrl(null);
+        setPdfInfo({ name: file.name, size: file.size, pages: null });
+        result = await analyzeStatementPDF(file, (msg) => setProcessStage(msg));
+        setPdfInfo({ name: file.name, size: file.size, pages: result.pageCount });
+      } else {
+        setPdfInfo(null);
+        setPreviewUrl(URL.createObjectURL(file));
+        result = await analyzeReceiptImage(file, (msg) => setProcessStage(msg));
+      }
       setOcrText(result.ocrText || '');
       setItems(result.items || []);
       if (!result.items?.length) {
         setError('Nenhum lançamento identificado automaticamente. Você pode adicionar manualmente.');
       }
     } catch (err) {
-      setError(err.message || 'Erro ao analisar a imagem.');
+      setError(err.message || 'Erro ao analisar o arquivo.');
     } finally {
       setProcessing(false);
       setProcessStage('');
@@ -199,17 +218,17 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Hidden file input */}
+            {/* Hidden file input (Images + PDF statements) */}
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,application/pdf,.pdf"
               onChange={handleFileChange}
               className="hidden"
             />
 
             {/* Upload area */}
-            {!previewUrl && !processing && items.length === 0 && (
+            {!previewUrl && !pdfInfo && !processing && items.length === 0 && (
               <div className="space-y-3">
                 <button
                   onClick={() => fileInputRef.current?.click()}
@@ -219,17 +238,43 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
                     <Upload className="w-7 h-7" />
                   </div>
                   <p className="text-sm font-semibold text-white">
-                    Toque para subir foto ou tirar agora
+                    Subir foto, print ou extrato em PDF
                   </p>
                   <p className="text-xs text-slate-400 mt-1 max-w-xs">
-                    Nota fiscal (NFC-e), comprovante da maquineta, PIX ou print do extrato bancário.
+                    Nota fiscal (NFC-e), comprovante, print ou extrato bancário completo em PDF (até 500 lançamentos).
                   </p>
                 </button>
 
                 <div className="flex items-center justify-center gap-1.5 text-[11px] text-emerald-400/90">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Modelo IA local pronto e carregado do cache</span>
+                  <span>Processamento local — nada é enviado para APIs externas</span>
                 </div>
+              </div>
+            )}
+
+            {/* PDF Preview badge */}
+            {pdfInfo && (
+              <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center text-emerald-300 shrink-0">
+                    <FileText className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white truncate">{pdfInfo.name}</p>
+                    <p className="text-[11px] text-emerald-200/80">
+                      {formatBytes(pdfInfo.size)}
+                      {pdfInfo.pages ? ` · ${pdfInfo.pages} ${pdfInfo.pages === 1 ? 'página' : 'páginas'}` : ''}
+                    </p>
+                  </div>
+                </div>
+                {!processing && (
+                  <button
+                    onClick={reset}
+                    className="shrink-0 rounded-xl bg-slate-900/70 hover:bg-slate-900 text-slate-200 px-2.5 py-1.5 text-[11px] font-medium"
+                  >
+                    Trocar
+                  </button>
+                )}
               </div>
             )}
 
@@ -282,6 +327,25 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
                   </span>
                   <span className="text-[11px] text-slate-400">Revise antes de salvar</span>
                 </div>
+
+                {items.length > 1 && (
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/20 px-3 py-2">
+                      <span className="text-[10px] text-emerald-300/80 block">Entradas</span>
+                      <span className="font-bold text-emerald-300 tabular-nums">
+                        {formatBRL(items.filter((i) => i.type === 'income').reduce((s, i) => s + (Number(i.amount) || 0), 0))}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-rose-500/10 border border-rose-500/20 px-3 py-2">
+                      <span className="text-[10px] text-rose-300/80 block">Saídas</span>
+                      <span className="font-bold text-rose-300 tabular-nums">
+                        {formatBRL(items.filter((i) => i.type === 'expense').reduce((s, i) => s + (Number(i.amount) || 0), 0))}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2.5 max-h-[45vh] overflow-y-auto pr-1">
 
                 {items.map((item, idx) => {
                   const catList = item.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
@@ -399,6 +463,8 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
                     </div>
                   );
                 })}
+
+                </div>
 
                 <button
                   onClick={handleSaveAll}
