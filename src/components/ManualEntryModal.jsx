@@ -236,7 +236,7 @@ export default function ManualEntryModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs text-slate-400 mb-1 block">Data</label>
+              <label className="text-xs text-slate-400 mb-1 block">Data (atual ou futura)</label>
               <input
                 type="date"
                 required
@@ -254,6 +254,33 @@ export default function ManualEntryModal({
                 className="w-full bg-slate-950 border border-slate-700/80 focus:border-emerald-500 rounded-2xl px-3 py-3 text-xs text-white outline-none"
               />
             </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 -mt-1.5">
+            {[
+              { label: 'Ontem', delta: -1 },
+              { label: 'Hoje', delta: 0 },
+              { label: 'Amanhã', delta: 1 },
+            ].map((shortcut) => {
+              const d = new Date();
+              d.setDate(d.getDate() + shortcut.delta);
+              const target = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+              const active = date === target;
+              return (
+                <button
+                  key={shortcut.label}
+                  type="button"
+                  onClick={() => setDate(target)}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition ${
+                    active
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
+                  }`}
+                >
+                  {shortcut.label}
+                </button>
+              );
+            })}
           </div>
 
           <div>

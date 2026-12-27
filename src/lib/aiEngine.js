@@ -160,10 +160,150 @@ function toTitleCase(str) {
     .replace(/(^|\s)(\p{L})/gu, (_, sep, ch) => `${sep}${ch.toUpperCase()}`);
 }
 
+const PT_MONTHS = {
+  janeiro: 0, jan: 0,
+  fevereiro: 1, fev: 1,
+  março: 2, marco: 2, mar: 2,
+  abril: 3, abr: 3,
+  maio: 4, mai: 4,
+  junho: 5, jun: 5,
+  julho: 6, jul: 6,
+  agosto: 7, ago: 7,
+  setembro: 8, set: 8,
+  outubro: 9, out: 9,
+  novembro: 10, nov: 10,
+  dezembro: 11, dez: 11,
+};
+
+function fmtDateYMD(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Extracts past, current, or future dates from a Brazilian Portuguese spoken phrase.
+ * Returns { date: 'YYYY-MM-DD' | null, cleanedClause: string } with the date phrase stripped
+ * so date numbers (like "dia 15" or "daqui a 5 dias") are never confused with monetary amounts.
+ */
+function extractPortugueseDate(rawClause, refDate = new Date()) {
+  let clause = String(rawClause || '');
+  const lower = clause.toLowerCase();
+  const isFutureIntent = /\b(vou|vai|irei|vamos|receberei|pagarei|vence|vencimento|previst[oa]|cair[aá]|agendad[oa]|pr[oó]xim[oa]|daqui|depois\s+de\s+amanh[aã]|amanh[aã])\b/i.test(lower);
+
+  const setResult = (d, matchText) => ({
+    date: fmtDateYMD(d),
+    cleanedClause: matchText ? clause.replace(matchText, ' ') : clause,
+  });
+
+  // 1. DD/MM/YYYY or DD/MM
+  const mSlash = clause.match(/\b(?:(?:no\s+)?dia\s+)?(0?[1-9]|[12]\d|3[01])\/(0?[1-9]|1[0-2])(?:\/(20\d{2}|\d{2}))?\b/i);
+  if (mSlash) {
+    const day = Number(mSlash[1]);
+    const month = Number(mSlash[2]) - 1;
+    let year = mSlash[3]
+      ? (mSlash[3].length === 2 ? 2000 + Number(mSlash[3]) : Number(mSlash[3]))
+      : refDate.getFullYear();
+    const candidate = new Date(year, month, day);
+    if (!mSlash[3] && isFutureIntent && candidate < new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate())) {
+      candidate.setFullYear(year + 1);
+    }
+    return setResult(candidate, mSlash[0]);
+  }
+
+  // 2. "15 de janeiro" / "dia 10 de fevereiro (de 2027)"
+  const mNamed = clause.match(/\b(?:(?:no\s+)?dia\s+)?(0?[1-9]|[12]\d|3[01])\s+de\s+(janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)(?:\s+de\s+(20\d{2}))?\b/i);
+  if (mNamed) {
+    const day = Number(mNamed[1]);
+    const monthKey = mNamed[2].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const month = PT_MONTHS[monthKey] ?? PT_MONTHS[mNamed[2].toLowerCase()];
+    if (month !== undefined) {
+      let year = mNamed[3] ? Number(mNamed[3]) : refDate.getFullYear();
+      const candidate = new Date(year, month, day);
+      if (!mNamed[3] && isFutureIntent && candidate < new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate())) {
+        candidate.setFullYear(year + 1);
+      }
+      return setResult(candidate, mNamed[0]);
+    }
+  }
+
+  // 3. Relative: "daqui a X dias" / "em X dias"
+  const mInDays = clause.match(/\b(?:daqui\s+a|dentro\s+de|em)\s+(\d{1,3})\s+dias?\b/i);
+  if (mInDays) {
+    const d = new Date(refDate);
+    d.setDate(d.getDate() + Number(mInDays[1]));
+    return setResult(d, mInDays[0]);
+  }
+
+  // 4. Relative past: "há X dias" / "X dias atrás"
+  const mDaysAgo = clause.match(/\b(?:h[aá]\s+(\d{1,3})\s+dias?|(\d{1,3})\s+dias?\s+atr[aá]s)\b/i);
+  if (mDaysAgo) {
+    const delta = Number(mDaysAgo[1] || mDaysAgo[2]);
+    const d = new Date(refDate);
+    d.setDate(d.getDate() - delta);
+    return setResult(d, mDaysAgo[0]);
+  }
+
+  // 5. Keywords (use lookahead instead of \b so accented endings like "amanhã" always match!)
+  const mDepoisAmanha = clause.match(/depois\s+de\s+amanh[aã](?=$|\s|[,;:.!?])/i);
+  if (mDepoisAmanha) {
+    const d = new Date(refDate);
+    d.setDate(d.getDate() + 2);
+    return setResult(d, mDepoisAmanha[0]);
+  }
+  const mAmanha = clause.match(/amanh[aã](?=$|\s|[,;:.!?])/i);
+  if (mAmanha) {
+    const d = new Date(refDate);
+    d.setDate(d.getDate() + 1);
+    return setResult(d, mAmanha[0]);
+  }
+  const mAnteontem = clause.match(/\banteontem\b/i);
+  if (mAnteontem) {
+    const d = new Date(refDate);
+    d.setDate(d.getDate() - 2);
+    return setResult(d, mAnteontem[0]);
+  }
+  const mOntem = clause.match(/\bontem\b/i);
+  if (mOntem) {
+    const d = new Date(refDate);
+    d.setDate(d.getDate() - 1);
+    return setResult(d, mOntem[0]);
+  }
+  const mHoje = clause.match(/\bhoje\b/i);
+  if (mHoje) {
+    return setResult(new Date(refDate), mHoje[0]);
+  }
+  const mProxSemana = clause.match(/\b(?:semana\s+que\s+vem|pr[oó]xima\s+semana)\b/i);
+  if (mProxSemana) {
+    const d = new Date(refDate);
+    d.setDate(d.getDate() + 7);
+    return setResult(d, mProxSemana[0]);
+  }
+  const mProxMes = clause.match(/\b(?:m[eê]s\s+que\s+vem|pr[oó]ximo\s+m[eê]s)\b/i);
+  if (mProxMes) {
+    const d = new Date(refDate.getFullYear(), refDate.getMonth() + 1, refDate.getDate());
+    return setResult(d, mProxMes[0]);
+  }
+
+  // 6. Bare day of month: "dia 5" / "no dia 15"
+  const mDia = clause.match(/\b(?:no\s+)?dia\s+(0?[1-9]|[12]\d|3[01])\b/i);
+  if (mDia) {
+    const day = Number(mDia[1]);
+    let targetMonth = refDate.getMonth();
+    let targetYear = refDate.getFullYear();
+    if (isFutureIntent && day < refDate.getDate()) {
+      targetMonth += 1;
+    }
+    const maxDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+    const d = new Date(targetYear, targetMonth, Math.min(day, maxDay));
+    return setResult(d, mDia[0]);
+  }
+
+  return { date: null, cleanedClause: clause };
+}
+
 function cleanClauseTitle(rawClause, moneyToken) {
   let s = String(rawClause || '')
     .replace(moneyToken || '', '')
-    .replace(/\b(?:eu|acabei de|hoje|ontem|agora|tamb[eé]m|e|mas|no|na|nos|nas|em|de|do|da|dos|das|um|uma|por|pra|para|com|paguei|pagar|gastei|gastar|comprei|comprar|recebi|receber|ganhei|ganhar|entrou|deu|foi|custou|saiu|reais|real|d[oó]lares?|euros?|centavos?|r\$|us\$|brl|usd|eur|pix|d[eé]bito|cr[eé]dito|dinheiro|boleto|transfer[eê]ncia)\b/gi, ' ')
+    .replace(/\b(?:eu|acabei de|hoje|ontem|anteontem|amanh[aã]|agora|tamb[eé]m|e|mas|no|na|nos|nas|em|de|do|da|dos|das|um|uma|por|pra|para|com|paguei|pagar|vou\s+pagar|gastei|gastar|comprei|comprar|recebi|receber|vou\s+receber|vai\s+cair|ganhei|ganhar|entrou|deu|foi|custou|saiu|reais|real|d[oó]lares?|euros?|centavos?|r\$|us\$|brl|usd|eur|pix|d[eé]bito|cr[eé]dito|dinheiro|boleto|transfer[eê]ncia)\b/gi, ' ')
     .replace(/[$€£]+/g, ' ')
     .replace(/[,;:.!?]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -198,18 +338,15 @@ export function splitVoiceTranscriptToItems(transcript) {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Detect date offset from whole sentence if mentioned
-  let defaultDate = today;
-  if (/\bontem\b/i.test(normalized)) {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    defaultDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  }
+  // Detect global date offset from whole sentence if mentioned
+  const nowRef = new Date();
+  const globalDateExtracted = extractPortugueseDate(normalized, nowRef);
+  const defaultDate = globalDateExtracted.date || today;
 
   // First split by explicit punctuation / conjunctions, THEN split any clause containing
   // multiple monetary values (e.g. "R$ 45 no mercado R$ 25 na farmácia" with NO comma!)
   const roughClauses = normalized
-    .split(/\s*(?:[,;\n]+|\be\s+(?=(?:R\$|US\$|\$|€)?\s*\d|(?:gastei|paguei|comprei|recebi|ganhei|entrou|sa[ií]u|custou)\b))\s*/i)
+    .split(/\s*(?:[,;\n]+|\be\s+(?=(?:R\$|US\$|\$|€)?\s*\d|(?:gastei|paguei|vou\s+pagar|comprei|recebi|vou\s+receber|ganhei|entrou|sa[ií]u|custou)\b))\s*/i)
     .map((c) => c.trim())
     .filter((c) => c.length > 0);
 
@@ -217,7 +354,9 @@ export function splitVoiceTranscriptToItems(transcript) {
   const rawClauses = [];
 
   for (const rc of roughClauses) {
-    const matches = [...rc.matchAll(moneyGlobalRegex)];
+    // Strip date numbers ONLY for counting/splitting monetary tokens (so "dia 15" isn't split as R$ 15!)
+    const { cleanedClause: rcNoDate } = extractPortugueseDate(rc, nowRef);
+    const matches = [...rcNoDate.matchAll(moneyGlobalRegex)];
     if (matches.length <= 1) {
       rawClauses.push(rc);
       continue;
@@ -226,16 +365,16 @@ export function splitVoiceTranscriptToItems(transcript) {
     // Slice the clause right before each subsequent currency/number token
     for (let i = 0; i < matches.length; i++) {
       const start = i === 0 ? 0 : matches[i].index;
-      const end = i + 1 < matches.length ? matches[i + 1].index : rc.length;
-      const slice = rc.slice(start, end).trim();
+      const end = i + 1 < matches.length ? matches[i + 1].index : rcNoDate.length;
+      const slice = rcNoDate.slice(start, end).trim();
       if (slice) rawClauses.push(slice);
     }
   }
 
   const moneyRegex = /(?:US\$|R\$|[€$])?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+(?:[.,]\d{1,2})?)/i;
 
-  const incomeVerbRegex = /\b(?:recebi|ganhei|entrou|entrada|sal[aá]rio|lucro|pr[oó]-?labore|reembolso|estorno|rendimento|vendi|venda|depositaram|dep[oó]sito|comiss[aã]o|empr[eé]stimo)\b/i;
-  const expenseVerbRegex = /\b(?:gastei|gastar|paguei|pagar|comprei|comprar|saiu|custou|despesa|gasto|conta|fatura|boleto|perdi|transferi|mandei|pix enviado)\b/i;
+  const incomeVerbRegex = /\b(?:recebi|receber|vou\s+receber|vai\s+cair|ganhei|entrou|entrada|sal[aá]rio|lucro|pr[oó]-?labore|reembolso|estorno|rendimento|vendi|venda|depositaram|dep[oó]sito|comiss[aã]o|empr[eé]stimo)\b/i;
+  const expenseVerbRegex = /\b(?:gastei|gastar|paguei|pagar|vou\s+pagar|comprei|comprar|saiu|custou|despesa|gasto|conta|fatura|boleto|perdi|transferi|mandei|pix enviado)\b/i;
 
   let currentType = incomeVerbRegex.test(rawClauses[0] || '') && !expenseVerbRegex.test(rawClauses[0] || '')
     ? 'income'
@@ -248,24 +387,19 @@ export function splitVoiceTranscriptToItems(transcript) {
     if (hasIncomeVerb && !hasExpenseVerb) currentType = 'income';
     else if (hasExpenseVerb && !hasIncomeVerb) currentType = 'expense';
 
-    const match = clause.match(moneyRegex);
+    // Extract past/future date BEFORE matching monetary amount so "dia 15" / "em 5 dias" never overrides R$!
+    const { date: clauseDateFound, cleanedClause } = extractPortugueseDate(clause, nowRef);
+    const clauseDate = clauseDateFound || defaultDate;
+
+    const match = cleanedClause.match(moneyRegex);
     if (!match) continue;
 
     const amount = parseBRNumber(match[1]);
     if (!amount || amount <= 0) continue;
 
-    let clauseDate = defaultDate;
-    if (/\bontem\b/i.test(clause)) {
-      const d = new Date();
-      d.setDate(d.getDate() - 1);
-      clauseDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    } else if (/\bhoje\b/i.test(clause)) {
-      clauseDate = today;
-    }
-
-    const title = cleanClauseTitle(clause, match[0]) || (currentType === 'income' ? 'Rendimento' : 'Despesa');
-    const category = guessCategory(clause, currentType);
-    const payment = guessPaymentMethod(clause);
+    const title = cleanClauseTitle(cleanedClause, match[0]) || (currentType === 'income' ? 'Rendimento' : 'Despesa');
+    const category = guessCategory(cleanedClause, currentType);
+    const payment = guessPaymentMethod(cleanedClause);
 
     items.push({
       type: currentType,
