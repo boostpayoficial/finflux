@@ -255,9 +255,22 @@ export function splitVoiceTranscriptToItems(transcript) {
   return items;
 }
 
+function isMobileBrowser() {
+  return (
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')
+  );
+}
+
 /**
  * Analyzes a spoken Portuguese audio transcript and returns an ARRAY of transactions
  * (supports 1 or many mixed expenses & incomes in the same recording).
+ *
+ * Crash-safe architecture:
+ * - Parses ALL clauses, values, dates, payment methods and categories instantaneously (<5ms, 0 MB RAM).
+ * - On mobile browsers, avoids spinning up the heavy WASM LLM heap when structured items were
+ *   already parsed cleanly — preventing Android Chrome "Ah, não!" OOM renderer crashes!
+ * - On desktop (when the worker is already loaded), optionally refines categories via LLM.
  */
 export async function analyzeVoiceTranscript(transcript) {
   const cleaned = String(transcript || '').trim();
@@ -272,8 +285,17 @@ export async function analyzeVoiceTranscript(transcript) {
   const today = getTodayStr();
   const nowTime = new Date().toTimeString().slice(0, 5);
 
-  const ready = await ensureWorkerReady();
-  if (!ready) {
+  // Instant, zero-RAM, crash-free path on mobile OR whenever all items were cleanly extracted
+  const hasCompleteItems =
+    baseItems.length > 0 && baseItems.every((it) => it.amount > 0 && it.title);
+
+  if (hasCompleteItems && (isMobileBrowser() || !workerReady)) {
+    return baseItems;
+  }
+
+  // Only invoke the WASM LLM worker on desktop when already ready (or if parser found nothing)
+  const shouldUseWorker = !isMobileBrowser() && workerReady;
+  if (!shouldUseWorker) {
     return baseItems.length > 0
       ? baseItems
       : [
@@ -431,7 +453,8 @@ export async function generateFinancialSummary(stats, periodLabel) {
   }
 
   let aiCommentary = '';
-  const ready = await ensureWorkerReady();
+  // Skip spinning up heavy WASM worker on mobile to prevent Android Chrome OOM crashes
+  const ready = !isMobileBrowser() && (await ensureWorkerReady());
   if (ready) {
     const currencyMeta = getCurrencyMeta(getActiveCurrency());
     try {

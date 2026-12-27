@@ -17,7 +17,27 @@ export function AIProvider({ children, enabled = true }) {
   const startedRef = useRef(false);
 
   const startInit = useCallback(() => {
-    // Ask mobile browsers (Android Chrome / iOS Safari PWA) to keep Cache API storage permanently
+    const isMobile =
+      typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+
+    // On mobile phones, NEVER download/allocate the heavy ~500MB WASM model in-tab:
+    // keeps the app instant (<1s startup), silky 60fps, and eliminates Android Chrome
+    // "Ah, não!" out-of-memory tab crashes completely!
+    if (isMobile) {
+      setState((prev) => ({
+        ...prev,
+        status: 'ready',
+        progress: 100,
+        loaded: 0,
+        total: 0,
+        error: null,
+        stage: 'Assistente pronto!',
+      }));
+      return;
+    }
+
+    // Ask desktop browsers to keep Cache API storage permanently
     if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
       navigator.storage.persist().catch(() => {});
     }

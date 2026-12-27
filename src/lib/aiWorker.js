@@ -64,13 +64,13 @@ async function loadModel() {
       env.useBrowserCache = true;
       env.cacheKey = 'transformers-cache';
 
-      // Balanced WASM threading: cap to 2 on mobile phones (keeps UI silky smooth),
-      // allow up to 6 on desktops for faster inference.
+      // Use 1 single WASM thread on mobile phones (drastically cuts peak RAM & prevents
+      // Android Chrome "Ah, não!" OOM tab crashes); up to 6 threads on desktop.
       if (env.backends?.onnx?.wasm) {
         const cores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 2;
-        const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+        const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
         env.backends.onnx.wasm.numThreads = isMobile
-          ? Math.min(2, Math.max(1, Math.floor(cores / 4)))
+          ? 1
           : Math.min(6, Math.max(2, Math.floor(cores / 2)));
       }
 
