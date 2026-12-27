@@ -251,7 +251,7 @@ export function parseReceiptOrStatementDeterministic(ocrText, options = {}) {
         time: extractTimeFromText(line) || '',
         payment_method: guessPaymentMethod(line) !== 'other' ? guessPaymentMethod(line) : globalPayment,
         source: sourceOverride || 'statement_ai',
-        notes: forceStatement ? 'Extraído de extrato PDF' : 'Extraído de extrato via IA local',
+        notes: forceStatement ? 'Extraído de extrato PDF' : 'Extraído de extrato',
       });
     }
 
@@ -420,7 +420,7 @@ function repairOcrMoneyLine(line) {
       time: globalTime,
       payment_method: globalPayment,
       source: 'receipt_ai',
-      notes: 'Extraído de comprovante via IA local',
+      notes: 'Extraído de comprovante',
     },
   ];
 }

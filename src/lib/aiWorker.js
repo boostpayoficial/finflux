@@ -20,7 +20,7 @@ async function loadModel() {
     try {
       self.postMessage({
         type: 'progress',
-        payload: { status: 'downloading', progress: 2, loaded: 0, total: 0, stage: 'Inicializando motor de IA local...' },
+        payload: { status: 'downloading', progress: 2, loaded: 0, total: 0, stage: 'Preparando seu assistente...' },
       });
 
       const { pipeline, env } = await import('@huggingface/transformers');

@@ -56,7 +56,7 @@ function getWorker() {
         const { resolve, reject } = pendingRequests.get(id);
         pendingRequests.delete(id);
         if (ok) resolve(text);
-        else reject(new Error(error || 'Erro na IA local'));
+        else reject(new Error(error || 'Erro ao processar solicitação'));
       }
     };
     worker.onerror = (err) => {
@@ -75,7 +75,7 @@ function callWorker(type, payload, timeoutMs = 45000) {
     const timer = setTimeout(() => {
       if (pendingRequests.has(id)) {
         pendingRequests.delete(id);
-        reject(new Error('Tempo limite da IA local excedido'));
+        reject(new Error('Tempo limite excedido. Tente novamente.'));
       }
     }, timeoutMs);
 
@@ -359,7 +359,7 @@ Responda SOMENTE o JSON.`,
       time,
       payment_method,
       source: 'receipt_ai',
-      notes: 'Extraído integralmente pela IA local',
+      notes: 'Identificado automaticamente',
     };
   } catch (err) {
     console.warn('[AI Receipt LLM] Fallback:', err);
@@ -432,7 +432,7 @@ Responda SOMENTE o JSON.`,
           if (res.payment_method) {
             target.payment_method = normalizePayment(res.payment_method);
           }
-          target.notes = 'Analisado pela IA local';
+          target.notes = 'Identificado automaticamente';
         }
       }
     } catch (err) {
@@ -465,7 +465,7 @@ export async function analyzeReceiptImage(imageFile, onStage) {
   }
 
   // Single receipt / NFC-e / card slip / PIX receipt -> FULL LLM extraction!
-  onStage?.('Analisando todos os dados com IA local...');
+  onStage?.('Organizando dados da nota...');
   const llmItem = await extractSingleReceiptWithLLM(ocrText, safetyItems[0]);
 
   if (llmItem) {

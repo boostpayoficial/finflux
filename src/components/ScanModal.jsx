@@ -34,9 +34,12 @@ export default function ScanModal({ isOpen, onClose, onSaved, onOpenVoice }) {
   const { isReady, status, progress, loaded, total, stage, error: aiError, retry } = useAI();
   const fileInputRef = useRef(null);
   const cameraInputRef = useRef(null);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
 
   const [previewUrl, setPreviewUrl] = useState(null);
   const [pdfInfo, setPdfInfo] = useState(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [processStage, setProcessStage] = useState('');
   const [ocrText, setOcrText] = useState('');
@@ -46,7 +49,16 @@ export default function ScanModal({ isOpen, onClose, onSaved, onOpenVoice }) {
 
   if (!isOpen) return null;
 
+  const stopCamera = () => {
+    try {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    } catch {}
+    streamRef.current = null;
+    setCameraOpen(false);
+  };
+
   const reset = () => {
+    stopCamera();
     setPreviewUrl(null);
     setPdfInfo(null);
     setProcessing(false);
@@ -61,17 +73,58 @@ export default function ScanModal({ isOpen, onClose, onSaved, onOpenVoice }) {
     onClose();
   };
 
-  const handleFileChange = async (e) => {
-    const file = e.target.files?.[0];
+  const openLiveCamera = async () => {
+    setError('');
+    if (!isReady) {
+      setError('Aguarde o assistente finalizar a preparação antes de enviar fotos.');
+      return;
+    }
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          audio: false,
+        });
+        streamRef.current = stream;
+        setCameraOpen(true);
+        requestAnimationFrame(() => {
+          if (videoRef.current) {
+            videoRef.current.srcObject = stream;
+            videoRef.current.play().catch(() => {});
+          }
+        });
+        return;
+      } catch (err) {
+        console.warn('[Camera] Fallback para input nativo:', err);
+      }
+    }
+    cameraInputRef.current?.click();
+  };
+
+  const captureFromCamera = async () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    stopCamera();
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.94));
+    if (!blob) return;
+    const file = new File([blob], `nota-${Date.now()}.jpg`, { type: 'image/jpeg' });
+    await processFile(file);
+  };
+
+  const processFile = async (file) => {
     if (!file) return;
 
     const isPDF =
       file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
-    // Photos still require the local AI model to finish downloading;
-    // PDFs with selectable text extract directly in the browser without blocking.
     if (!isPDF && !isReady) {
-      setError('Aguarde o download da IA local finalizar antes de enviar fotos.');
+      setError('Aguarde o assistente finalizar a preparação antes de enviar fotos.');
       return;
     }
 
@@ -103,7 +156,14 @@ export default function ScanModal({ isOpen, onClose, onSaved, onOpenVoice }) {
       setProcessing(false);
       setProcessStage('');
       if (fileInputRef.current) fileInputRef.current.value = '';
+      if (cameraInputRef.current) cameraInputRef.current.value = '';
     }
+  };
+
+  const handleFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await processFile(file);
   };
 
   const updateItem = (idx, field, value) => {
@@ -245,12 +305,44 @@ export default function ScanModal({ isOpen, onClose, onSaved, onOpenVoice }) {
               className="hidden"
             />
 
+            {/* Live In-App Camera View */}
+            {cameraOpen && (
+              <div className="space-y-3">
+                <div className="relative rounded-2xl overflow-hidden bg-black border border-emerald-500/40">
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="w-full max-h-80 object-cover"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={stopCamera}
+                    className="rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold py-3 text-xs transition"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={captureFromCamera}
+                    className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 font-bold py-3 text-xs shadow-lg transition active:scale-95"
+                  >
+                    <Camera className="w-4 h-4" />
+                    Capturar foto
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Upload / Camera / Audio options */}
-            {!previewUrl && !pdfInfo && !processing && items.length === 0 && (
+            {!cameraOpen && !previewUrl && !pdfInfo && !processing && items.length === 0 && (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
-                    onClick={() => cameraInputRef.current?.click()}
+                    onClick={openLiveCamera}
                     className="border-2 border-dashed border-emerald-500/40 hover:border-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/15 rounded-3xl p-5 flex flex-col items-center justify-center text-center transition active:scale-[0.98]"
                   >
                     <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 flex items-center justify-center text-emerald-300 mb-2.5">

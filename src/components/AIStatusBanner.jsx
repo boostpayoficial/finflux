@@ -12,7 +12,8 @@ export default function AIStatusBanner() {
 
   if (status === 'error') {
     return (
-      <div className="mx-4 mt-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 p-3.5 animate-fade-in-up">
+      <div className="w-full max-w-lg mx-auto px-4 mt-3 animate-fade-in-up">
+        <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-3.5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
@@ -33,12 +34,14 @@ export default function AIStatusBanner() {
             Tentar
           </button>
         </div>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="mx-4 mt-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 p-3.5 animate-fade-in-up">
+    <div className="w-full max-w-lg mx-auto px-4 mt-3 animate-fade-in-up">
+      <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/25 p-3.5">
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-6 h-6 rounded-lg bg-emerald-500/20 flex items-center justify-center shrink-0">
@@ -76,6 +79,7 @@ export default function AIStatusBanner() {
             {formatBytes(loaded)} / {formatBytes(total)}
           </span>
         )}
+      </div>
       </div>
     </div>
   );
