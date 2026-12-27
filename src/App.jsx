@@ -13,7 +13,6 @@ import TransactionsView from './components/TransactionsView.jsx';
 import IncomeView from './components/IncomeView.jsx';
 import SummaryView from './components/SummaryView.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
-import ScanModal from './components/ScanModal.jsx';
 import VoiceModal from './components/VoiceModal.jsx';
 import ManualEntryModal from './components/ManualEntryModal.jsx';
 import ProfileSheet from './components/ProfileSheet.jsx';
@@ -26,7 +25,6 @@ function AuthenticatedApp() {
   const [loadingDash, setLoadingDash] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const [scanOpen, setScanOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualType, setManualType] = useState('expense');
@@ -117,7 +115,6 @@ function AuthenticatedApp() {
               onChangeMonth={setMonth}
               data={dashboardData}
               loading={loadingDash}
-              onOpenScan={() => setScanOpen(true)}
               onOpenVoice={() => setVoiceOpen(true)}
               onOpenManual={openManual}
               onGoToTransactions={() => setActiveTab('transactions')}
@@ -155,18 +152,11 @@ function AuthenticatedApp() {
         <MobileNavBar
           activeTab={activeTab}
           onChangeTab={setActiveTab}
-          onOpenScan={() => setScanOpen(true)}
+          onOpenVoice={() => setVoiceOpen(true)}
           isAdmin={isAdmin}
         />
 
         {/* Modals & Sheets */}
-        <ScanModal
-          isOpen={scanOpen}
-          onClose={() => setScanOpen(false)}
-          onSaved={triggerRefresh}
-          onOpenVoice={() => setVoiceOpen(true)}
-        />
-
         <VoiceModal
           isOpen={voiceOpen}
           onClose={() => setVoiceOpen(false)}

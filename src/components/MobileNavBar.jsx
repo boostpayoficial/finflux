@@ -1,14 +1,14 @@
 import React from 'react';
-import { Home, ListOrdered, Camera, Wallet, Sparkles, Shield, Lock } from 'lucide-react';
+import { Home, ListOrdered, Mic, Wallet, Sparkles, Shield, Lock } from 'lucide-react';
 import { useAI } from '../context/AIContext.jsx';
 
-export default function MobileNavBar({ activeTab, onChangeTab, onOpenScan, isAdmin }) {
+export default function MobileNavBar({ activeTab, onChangeTab, onOpenVoice, isAdmin }) {
   const { isReady } = useAI();
 
   const items = [
     { id: 'dashboard', label: 'Início', icon: Home },
     { id: 'transactions', label: 'Extrato', icon: ListOrdered },
-    { id: 'scan', label: 'Escanear', icon: Camera, isCenter: true },
+    { id: 'voice', label: 'Gravar', icon: Mic, isCenter: true },
     { id: 'income', label: 'Rendas', icon: Wallet },
     isAdmin
       ? { id: 'admin', label: 'Admin', icon: Shield }
@@ -24,8 +24,8 @@ export default function MobileNavBar({ activeTab, onChangeTab, onOpenScan, isAdm
             return (
               <div key={item.id} className="flex flex-col items-center -mt-6">
                 <button
-                  onClick={onOpenScan}
-                  aria-label="Subir foto de nota fiscal ou extrato"
+                  onClick={onOpenVoice}
+                  aria-label="Registrar gasto ou entrada por áudio"
                   className={`relative w-14 h-14 rounded-2xl flex items-center justify-center shadow-xl transition active:scale-95 ${
                     isReady
                       ? 'bg-gradient-to-br from-emerald-400 to-teal-500 text-slate-950 shadow-emerald-500/30 ring-4 ring-[#090f1d]'
@@ -33,7 +33,7 @@ export default function MobileNavBar({ activeTab, onChangeTab, onOpenScan, isAdm
                   }`}
                 >
                   {isReady ? (
-                    <Camera className="w-6 h-6 stroke-[2.2]" />
+                    <Mic className="w-6 h-6 stroke-[2.2]" />
                   ) : (
                     <Lock className="w-5 h-5" />
                   )}
@@ -42,7 +42,7 @@ export default function MobileNavBar({ activeTab, onChangeTab, onOpenScan, isAdm
                   )}
                 </button>
                 <span className={`text-[10px] mt-1 font-medium ${isReady ? 'text-emerald-300' : 'text-slate-500'}`}>
-                  {isReady ? 'Escanear' : 'Preparando'}
+                  {isReady ? 'Gravar' : 'Preparando'}
                 </span>
               </div>
             );

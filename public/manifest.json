@@ -1,7 +1,7 @@
 {
   "name": "FinFlux — Finanças Inteligentes",
   "short_name": "FinFlux",
-  "description": "Organize suas finanças automaticamente subindo notas fiscais, comprovantes e extratos com IA local.",
+  "description": "Organize suas finanças falando: grave um áudio com um ou vários gastos e receitas e o FinFlux registra tudo automaticamente.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

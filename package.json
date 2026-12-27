@@ -14,11 +14,9 @@
     "dotenv": "^16.4.7",
     "express": "^5.1.0",
     "lucide-react": "^0.487.0",
-    "pdfjs-dist": "^6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "recharts": "^2.15.3",
-    "tesseract.js": "^6.0.0"
+    "recharts": "^2.15.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.4",

@@ -1,25 +1,15 @@
 /**
- * Client-side Local AI Engine (100% LLM-First, Zero UI Freeze Architecture):
- * 1. Image preprocessing: 1800px plain grayscale (crisp thermal receipt text).
- * 2. OCR via Tesseract.js (por+eng, PSM 6) OR native PDF text extraction (pdfjs-dist).
- * 3. EVERY extracted document (single receipt, bank statement screenshot, or PDF statement)
- *    is processed by the local LLM (`onnx-community/Qwen2.5-0.5B-Instruct`, q4) inside a
- *    dedicated Web Worker (`aiWorker.js`, threads capped at max 2) to determine:
- *    - type (expense | income)
- *    - title (clean establishment / description)
- *    - amount (final total paid / transaction value, cents preserved)
- *    - category (strictly from the app's allowed categories)
- *    - date (YYYY-MM-DD) & time (HH:MM)
- *    - payment_method (pix | credit | debit | cash | transfer | boleto | other)
- * 4. Minimal deterministic validation is kept ONLY for format safety (e.g. "3965" -> "39.65",
- *    valid ISO dates, valid enum values) and timeout fallback if the worker fails.
+ * FinFlux Client-side Assistant Engine (Voice-First, Lightweight & Fast):
+ * - Runs `onnx-community/Qwen2.5-0.5B-Instruct` (q4) strictly inside a dedicated
+ *   Web Worker (`aiWorker.js`) so the UI never freezes on mobile or desktop.
+ * - Supports extracting MULTIPLE expenses and/or incomes from a single spoken
+ *   Brazilian Portuguese audio transcript (e.g. "gastei R$ 25 no mercado, R$ 35 na farmácia e R$ 100 no parque").
+ * - Also generates concise, actionable period financial reports.
  */
-import { createWorker } from 'tesseract.js';
 import {
   guessCategory,
+  guessPaymentMethod,
   parseBRNumber,
-  parseReceiptOrStatementDeterministic,
-  reconcileReceiptAmount,
 } from './receiptParser.js';
 import {
   EXPENSE_CATEGORIES,
@@ -61,7 +51,7 @@ function getWorker() {
     };
     worker.onerror = (err) => {
       for (const { reject } of pendingRequests.values()) {
-        reject(new Error(err?.message || 'Worker de IA encontrou um erro'));
+        reject(new Error(err?.message || 'Erro no assistente'));
       }
       pendingRequests.clear();
     };
@@ -69,7 +59,7 @@ function getWorker() {
   return worker;
 }
 
-function callWorker(type, payload, timeoutMs = 45000) {
+function callWorker(type, payload, timeoutMs = 30000) {
   return new Promise((resolve, reject) => {
     const id = ++msgCounter;
     const timer = setTimeout(() => {
@@ -97,7 +87,7 @@ function callWorker(type, payload, timeoutMs = 45000) {
 export async function initLocalLLM(onProgress) {
   if (onProgress) progressListeners.add(onProgress);
   if (workerReady) {
-    onProgress?.({ status: 'ready', progress: 100, loaded: 0, total: 0, stage: 'IA pronta no dispositivo' });
+    onProgress?.({ status: 'ready', progress: 100, loaded: 0, total: 0, stage: 'Assistente pronto!' });
     return true;
   }
   if (initPromise) return initPromise;
@@ -115,147 +105,27 @@ export async function initLocalLLM(onProgress) {
   return initPromise;
 }
 
-/**
- * Fast pure-JS local shadow removal (background division via integral image box blur).
- * Turns unevenly lit / shadowed thermal receipts into crisp black-on-white text
- * so Tesseract reads faded totals like "VALOR TOTAL R$ 124,28" with 100% accuracy.
- * Runs in ~40-80ms on browser canvas with zero external dependencies.
- */
-async function removeShadowsForOCR(file) {
-  if (typeof document === 'undefined' || !file) return file;
+async function ensureWorkerReady() {
+  if (workerReady) return true;
   try {
-    const bitmap = await createImageBitmap(file);
-    const maxDim = 1600;
-    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-    const w = Math.max(1, Math.round(bitmap.width * scale));
-    const h = Math.max(1, Math.round(bitmap.height * scale));
-
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return file;
-
-    ctx.drawImage(bitmap, 0, 0, w, h);
-    bitmap.close?.();
-
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const data = imgData.data;
-    const total = w * h;
-
-    // 1. Grayscale array
-    const gray = new Uint8Array(total);
-    for (let i = 0; i < total; i++) {
-      const p = i * 4;
-      gray[i] = Math.round(0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]);
-    }
-
-    // 2. Integral image for O(1) local box-blur background estimation
-    const stride = w + 1;
-    const integral = new Float64Array(stride * (h + 1));
-    for (let y = 1; y <= h; y++) {
-      let rowSum = 0;
-      const rowOffset = (y - 1) * w;
-      const curRow = y * stride;
-      const prevRow = (y - 1) * stride;
-      for (let x = 1; x <= w; x++) {
-        rowSum += gray[rowOffset + x - 1];
-        integral[curRow + x] = integral[prevRow + x] + rowSum;
-      }
-    }
-
-    // 3. Divide each pixel by its local background luminance (radius ~3% of max dim)
-    const radius = Math.max(18, Math.round(Math.max(w, h) * 0.032));
-    const normalized = new Uint8Array(total);
-    let minV = 255;
-    let maxV = 0;
-
-    for (let y = 0; y < h; y++) {
-      const y0 = Math.max(0, y - radius);
-      const y1 = Math.min(h - 1, y + radius);
-      for (let x = 0; x < w; x++) {
-        const x0 = Math.max(0, x - radius);
-        const x1 = Math.min(w - 1, x + radius);
-        const area = (x1 - x0 + 1) * (y1 - y0 + 1);
-        const sum =
-          integral[(y1 + 1) * stride + (x1 + 1)] -
-          integral[y0 * stride + (x1 + 1)] -
-          integral[(y1 + 1) * stride + x0] +
-          integral[y0 * stride + x0];
-        const bg = Math.max(sum / area, 1);
-        const val = Math.min(255, Math.round((gray[y * w + x] / bg) * 235));
-        normalized[y * w + x] = val;
-        if (val < minV) minV = val;
-        if (val > maxV) maxV = val;
-      }
-    }
-
-    // 4. Gentle contrast stretch (clip extremes slightly to keep paper clean white)
-    const range = Math.max(1, maxV - minV);
-    for (let i = 0; i < total; i++) {
-      const stretched = Math.max(0, Math.min(255, Math.round(((normalized[i] - minV) / range) * 255)));
-      const p = i * 4;
-      data[p] = stretched;
-      data[p + 1] = stretched;
-      data[p + 2] = stretched;
-      data[p + 3] = 255;
-    }
-
-    ctx.putImageData(imgData, 0, 0);
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-    return blob || file;
+    await initLocalLLM();
+    return workerReady;
   } catch {
-    return file;
+    return false;
   }
 }
 
-export async function runImageOCR(imageFileOrUrl, onStage) {
-  onStage?.('Removendo sombras da imagem...');
-  const cleanBlob = await removeShadowsForOCR(imageFileOrUrl);
-
-  onStage?.('Lendo texto da imagem...');
-  const ocrWorker = await createWorker(['por', 'eng'], 1, {
-    logger: (m) => {
-      if (m.status === 'recognizing text') {
-        onStage?.(`Reconhecendo texto (${Math.round((m.progress || 0) * 100)}%)...`);
-      } else if (m.status === 'loading language traineddata') {
-        onStage?.('Carregando dicionário português...');
-      }
-    },
-  });
-
-  try {
-    await ocrWorker.setParameters({ tessedit_pageseg_mode: '6' });
-    const { data } = await ocrWorker.recognize(cleanBlob);
-    let text = String(data?.text || '').trim();
-
-    // Quick sparse-text fallback if bottom total line looks incomplete
-    if (!/[vuw]a[l1i]or\s*tota[l1i].*\d+[.,]\d{2}|tota[l1i]\s*a\s*pagar.*\d+[.,]\d{2}/i.test(text)) {
-      onStage?.('Conferindo totais da nota...');
-      await ocrWorker.setParameters({ tessedit_pageseg_mode: '11' });
-      const sparse = await ocrWorker.recognize(cleanBlob);
-      const sparseText = String(sparse?.data?.text || '').trim();
-      if (sparseText) {
-        text = `${text}\n--- LEITURA COMPLEMENTAR ---\n${sparseText}`;
-      }
-    }
-
-    return text;
-  } finally {
-    await ocrWorker.terminate();
-  }
-}
-
-function normalizeCategory(rawCat, type) {
+function normalizeCategory(rawCat, type, contextText = '') {
   const allowed = (type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((c) => c.id);
   const cleaned = String(rawCat || '').trim().toLowerCase();
   const exact = allowed.find((c) => c.toLowerCase() === cleaned);
-  if (exact) return exact;
+  if (exact && exact !== 'Outros') return exact;
   const partial = allowed.find((c) => cleaned.includes(c.toLowerCase()));
-  return partial || 'Outros';
+  if (partial && partial !== 'Outros') return partial;
+  return guessCategory(contextText, type);
 }
 
-function normalizePayment(raw) {
+function normalizePayment(raw, fallbackText = '') {
   const s = String(raw || '').trim().toLowerCase();
   if (ALLOWED_PAYMENTS.includes(s)) return s;
   if (/pix/i.test(s)) return 'pix';
@@ -264,7 +134,7 @@ function normalizePayment(raw) {
   if (/dinh|cash/i.test(s)) return 'cash';
   if (/boleto/i.test(s)) return 'boleto';
   if (/transf|ted|doc/i.test(s)) return 'transfer';
-  return 'other';
+  return guessPaymentMethod(fallbackText);
 }
 
 function safeExtractJSON(text) {
@@ -284,45 +154,171 @@ function safeExtractJSON(text) {
   return null;
 }
 
+function cleanClauseTitle(rawClause, moneyToken) {
+  let s = String(rawClause || '')
+    .replace(moneyToken || '', '')
+    .replace(/\b(?:eu|acabei de|hoje|ontem|agora|tamb[eé]m|e|mas|no|na|nos|nas|em|de|do|da|dos|das|um|uma|por|pra|para|com|paguei|pagar|gastei|gastar|comprei|comprar|recebi|receber|ganhei|ganhar|entrou|deu|foi|custou|saiu|reais|real|d[oó]lares?|euros?|centavos?|r\$|us\$|brl|usd|eur|pix|d[eé]bito|cr[eé]dito|dinheiro|boleto|transfer[eê]ncia)\b/gi, ' ')
+    .replace(/[$€£]+/g, ' ')
+    .replace(/[,;:.!?]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!s || s.length < 2) return '';
+  return s.charAt(0).toUpperCase() + s.slice(1).slice(0, 55);
+}
+
 /**
- * Full LLM extraction for a single receipt/invoice/comprovante inside the Web Worker.
- * The LLM determines EVERY field from the raw OCR text.
+ * Splits a natural spoken Portuguese transcript into individual transaction clauses.
+ * Example:
+ * "acabei de gastar R$ 25 no mercado, R$ 35 na farmácia e R$ 100 no parque"
+ * -> [
+ *      { type: 'expense', title: 'Mercado', amount: 25, category: 'Mercado' },
+ *      { type: 'expense', title: 'Farmácia', amount: 35, category: 'Saúde' },
+ *      { type: 'expense', title: 'Parque', amount: 100, category: 'Lazer' },
+ *    ]
  */
-async function extractSingleReceiptWithLLM(ocrText, safetyFallback) {
-  if (!workerReady || !ocrText) return null;
+export function splitVoiceTranscriptToItems(transcript) {
+  const today = getTodayStr();
+  const nowTime = new Date().toTimeString().slice(0, 5);
+  const globalPayment = guessPaymentMethod(transcript);
+
+  // Normalize common spoken Portuguese expressions
+  const normalized = String(transcript || '')
+    .replace(/\b(\d+)\s+reais?\s+e\s+(\d{1,2})\s*(?:centavos?)?\b/gi, '$1,$2')
+    .replace(/\b(\d+)\s+mil\b/gi, (_, n) => String(Number(n) * 1000))
+    .replace(/\b(\d+)\s+(?:reais?|real|d[oó]lares?|euros?)\b/gi, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Detect date offset from whole sentence if mentioned
+  let defaultDate = today;
+  if (/\bontem\b/i.test(normalized)) {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    defaultDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  // Split by commas, semicolons, "e " (when followed by a number or verb), or newlines
+  const rawClauses = normalized
+    .split(/\s*(?:[,;\n]+|\be\s+(?=(?:r\$|us\$|\$|€)?\s*\d|(?:gastei|paguei|comprei|recebi|ganhei|entrou|sa[ií]u|custou)\b))\s*/i)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+
+  const moneyRegex = /(?:US\$|R\$|[€$])?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+(?:[.,]\d{1,2})?)/i;
+
+  const incomeVerbRegex = /\b(?:recebi|ganhei|entrou|entrada|sal[aá]rio|lucro|pr[oó]-?labore|reembolso|estorno|rendimento|vendi|venda|depositaram|dep[oó]sito|comiss[aã]o|empr[eé]stimo)\b/i;
+  const expenseVerbRegex = /\b(?:gastei|gastar|paguei|pagar|comprei|comprar|saiu|custou|despesa|gasto|conta|fatura|boleto|perdi|transferi|mandei|pix enviado)\b/i;
+
+  let currentType = incomeVerbRegex.test(rawClauses[0] || '') && !expenseVerbRegex.test(rawClauses[0] || '')
+    ? 'income'
+    : 'expense';
+
+  const items = [];
+  for (const clause of rawClauses) {
+    const hasIncomeVerb = incomeVerbRegex.test(clause);
+    const hasExpenseVerb = expenseVerbRegex.test(clause);
+    if (hasIncomeVerb && !hasExpenseVerb) currentType = 'income';
+    else if (hasExpenseVerb && !hasIncomeVerb) currentType = 'expense';
+
+    const match = clause.match(moneyRegex);
+    if (!match) continue;
+
+    const amount = parseBRNumber(match[1]);
+    if (!amount || amount <= 0) continue;
+
+    let clauseDate = defaultDate;
+    if (/\bontem\b/i.test(clause)) {
+      const d = new Date();
+      d.setDate(d.getDate() - 1);
+      clauseDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    } else if (/\bhoje\b/i.test(clause)) {
+      clauseDate = today;
+    }
+
+    const title = cleanClauseTitle(clause, match[0]) || (currentType === 'income' ? 'Rendimento' : 'Despesa');
+    const category = guessCategory(clause, currentType);
+    const payment = guessPaymentMethod(clause);
+
+    items.push({
+      type: currentType,
+      title,
+      amount: Number(amount.toFixed(2)),
+      category,
+      date: clauseDate,
+      time: nowTime,
+      payment_method: payment !== 'other' ? payment : globalPayment,
+      source: 'voice_ai',
+      notes: 'Registrado por áudio',
+    });
+  }
+
+  return items;
+}
+
+/**
+ * Analyzes a spoken Portuguese audio transcript and returns an ARRAY of transactions
+ * (supports 1 or many mixed expenses & incomes in the same recording).
+ */
+export async function analyzeVoiceTranscript(transcript) {
+  const cleaned = String(transcript || '').trim();
+  if (!cleaned) {
+    throw new Error('Grave ou digite uma descrição antes de analisar.');
+  }
+
+  const baseItems = splitVoiceTranscriptToItems(cleaned);
   const currencyMeta = getCurrencyMeta(getActiveCurrency());
   const expenseCats = EXPENSE_CATEGORIES.map((c) => c.id).join(', ');
   const incomeCats = INCOME_CATEGORIES.map((c) => c.id).join(', ');
+  const today = getTodayStr();
+  const nowTime = new Date().toTimeString().slice(0, 5);
 
-  // Keep header (establishment/date) + tail (totals/payment/time) compact for faster prefill
-  const llmText =
-    ocrText.length > 1150
-      ? `${ocrText.slice(0, 450)}\n...\n${ocrText.slice(-700)}`
-      : ocrText;
+  const ready = await ensureWorkerReady();
+  if (!ready) {
+    return baseItems.length > 0
+      ? baseItems
+      : [
+          {
+            type: 'expense',
+            title: cleaned.slice(0, 55),
+            amount: 0,
+            category: guessCategory(cleaned, 'expense'),
+            date: today,
+            time: nowTime,
+            payment_method: guessPaymentMethod(cleaned),
+            source: 'voice_ai',
+            notes: 'Registrado por áudio',
+          },
+        ];
+  }
 
+  // Use the local LLM inside the Web Worker to extract/refine ALL items cleanly
   try {
+    const promptInput = baseItems.length > 0
+      ? `Frase original: "${cleaned}"\nItens pré-separados: ${JSON.stringify(
+          baseItems.map((it, i) => ({ i, type: it.type, title: it.title, amount: it.amount }))
+        )}`
+      : `Frase original: "${cleaned}"`;
+
     const reply = await callWorker(
       'generate',
       {
         messages: [
           {
             role: 'system',
-            content: `Você é um extrator financeiro preciso. Analise o texto da nota fiscal ou comprovante e responda SOMENTE um objeto JSON válido com:
-{"type":"expense"|"income","title":"nome do estabelecimento (se cortado, use Compra em <categoria>)","amount":numero_decimal_total_final_pago,"category":"categoria exata","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}.
-REGRAS:
-- Moeda da conta: ${currencyMeta.label} (${currencyMeta.code}).
-- "amount" deve ser SEMPRE o VALOR TOTAL FINAL PAGO (NUNCA o preço de um item individual, troco ou qtd de itens). Use ponto decimal (ex: 39.65 e NUNCA 3965; 76.00; 124.28).
-- Categorias de expense: ${expenseCats}.
-- Categorias de income: ${incomeCats}.
-- Data atual de referência caso não conste na nota: ${getTodayStr()}.
-Responda SOMENTE o JSON.`,
+            content: `Extraia TODOS os gastos e/ou entradas da frase em português brasileiro. Responda SOMENTE um array JSON:
+[{"type":"expense"|"income","title":"nome curto","amount":numero_decimal,"category":"categoria exata","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}].
+Exemplos de categoria: farmácia->Saúde, mercado->Mercado, parque/cinema/viagem->Lazer, uber/gasolina->Transporte, restaurante/ifood->Alimentação, salário->Salário.
+Moeda: ${currencyMeta.code}.
+Categorias expense: ${expenseCats}.
+Categorias income: ${incomeCats}.
+Responda SOMENTE o array JSON.`,
           },
           {
             role: 'user',
-            content: llmText,
+            content: promptInput,
           },
         ],
-        maxNewTokens: 110,
+        maxNewTokens: Math.min(220, Math.max(90, baseItems.length * 48 + 32)),
         doSample: false,
         temperature: 0.0,
       },
@@ -330,340 +326,67 @@ Responda SOMENTE o JSON.`,
     );
 
     const parsed = safeExtractJSON(reply);
-    const obj = Array.isArray(parsed) ? parsed[0] : parsed;
-    if (!obj || typeof obj !== 'object') return null;
+    const arr = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
 
-    const type = obj.type === 'income' ? 'income' : 'expense';
-    const category = normalizeCategory(obj.category, type);
-    const amount = reconcileReceiptAmount(obj.amount, safetyFallback?.amount || 0, ocrText);
-    const rawTitle = String(obj.title || '').trim();
-    const title = rawTitle && rawTitle.length >= 2
-      ? rawTitle.slice(0, 65)
-      : safetyFallback?.title || `Compra em ${category}`;
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(obj.date || ''))
-      ? String(obj.date)
-      : safetyFallback?.date || getTodayStr();
-    const time = /^\d{2}:\d{2}/.test(String(obj.time || ''))
-      ? String(obj.time).slice(0, 5)
-      : safetyFallback?.time || '';
-    const payment_method = normalizePayment(obj.payment_method);
+    if (arr.length > 0) {
+      const merged = arr
+        .map((obj, idx) => {
+          if (!obj || typeof obj !== 'object') return null;
+          const fb = baseItems[idx] || baseItems[0];
+          const type = obj.type === 'income' ? 'income' : obj.type === 'expense' ? 'expense' : (fb?.type || 'expense');
+          const rawAmount = parseBRNumber(obj.amount);
+          const amount = rawAmount > 0 ? rawAmount : (fb?.amount || 0);
+          if (!amount || amount <= 0) return null;
 
-    if (!amount || amount <= 0) return null;
+          const title = String(obj.title || '').trim().slice(0, 60) || fb?.title || (type === 'income' ? 'Rendimento' : 'Despesa');
+          const category = normalizeCategory(obj.category, type, `${title} ${fb?.title || ''}`);
+          const payment_method = normalizePayment(obj.payment_method, cleaned);
 
-    return {
-      type,
-      title,
-      amount: Number(amount.toFixed(2)),
-      category,
-      date,
-      time,
-      payment_method,
-      source: 'receipt_ai',
-      notes: 'Identificado automaticamente',
-    };
-  } catch (err) {
-    console.warn('[AI Receipt LLM] Fallback:', err);
-    return null;
-  }
-}
+          return {
+            type,
+            title,
+            amount: Number(amount.toFixed(2)),
+            category,
+            date: fb?.date || today,
+            time: fb?.time || nowTime,
+            payment_method,
+            source: 'voice_ai',
+            notes: 'Registrado por áudio',
+          };
+        })
+        .filter(Boolean);
 
-/**
- * Classifies & cleans a batch of bank statement lines using the local LLM in the Web Worker.
- */
-async function enrichBatchWithLLM(items, onStage) {
-  if (!workerReady || !items.length) return items;
-
-  const expenseCats = EXPENSE_CATEGORIES.map((c) => c.id).join(', ');
-  const incomeCats = INCOME_CATEGORIES.map((c) => c.id).join(', ');
-  const currencyMeta = getCurrencyMeta(getActiveCurrency());
-  const BATCH_SIZE = 10;
-  const enriched = [...items];
-
-  for (let start = 0; start < enriched.length; start += BATCH_SIZE) {
-    const end = Math.min(start + BATCH_SIZE, enriched.length);
-    onStage?.(`Analisando lançamentos com IA (${end}/${enriched.length})...`);
-
-    const batchPayload = enriched.slice(start, end).map((item, idx) => ({
-      i: idx,
-      t: item.type,
-      d: item.title,
-      v: item.amount,
-    }));
-
-    try {
-      const reply = await callWorker(
-        'generate',
-        {
-          messages: [
-            {
-              role: 'system',
-              content: `Analise cada lançamento bancário (moeda ${currencyMeta.code}) e responda SOMENTE um array JSON com o mesmo índice "i":
-[{"i":0,"type":"expense"|"income","title":"nome limpo","category":"categoria exata","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}].
-Categorias expense: ${expenseCats}.
-Categorias income: ${incomeCats}.
-Responda SOMENTE o JSON.`,
-            },
-            {
-              role: 'user',
-              content: JSON.stringify(batchPayload),
-            },
-          ],
-          maxNewTokens: 260,
-          doSample: false,
-          temperature: 0.0,
-        },
-        35000
-      );
-
-      const parsed = safeExtractJSON(reply);
-      if (Array.isArray(parsed)) {
-        for (const res of parsed) {
-          const localIdx = Number(res?.i);
-          if (!Number.isInteger(localIdx) || localIdx < 0 || start + localIdx >= end) continue;
-          const target = enriched[start + localIdx];
-          const nextType = res.type === 'income' ? 'income' : res.type === 'expense' ? 'expense' : target.type;
-          target.type = nextType;
-          if (res.title && String(res.title).trim().length >= 2) {
-            target.title = String(res.title).trim().slice(0, 65);
-          }
-          if (res.category) {
-            target.category = normalizeCategory(res.category, nextType);
-          }
-          if (res.payment_method) {
-            target.payment_method = normalizePayment(res.payment_method);
-          }
-          target.notes = 'Identificado automaticamente';
-        }
+      // Keep any extra clause the LLM might have dropped compared to deterministic split
+      if (merged.length >= baseItems.length && merged.length > 0) {
+        return merged;
       }
-    } catch (err) {
-      console.warn(`[AI Batch ${start}-${end}] Mantido fallback:`, err);
-    }
-  }
-
-  return enriched;
-}
-
-/**
- * Full LLM-first receipt / bank statement image analyzer.
- */
-async function ensureWorkerReady() {
-  if (workerReady) return true;
-  try {
-    await initLocalLLM();
-    return workerReady;
-  } catch {
-    return false;
-  }
-}
-
-export async function analyzeReceiptImage(imageFile, onStage) {
-  const ocrText = await runImageOCR(imageFile, onStage);
-  if (!ocrText || ocrText.length < 4) {
-    throw new Error('Não foi possível ler texto nítido na imagem. Tente uma foto mais iluminada e focada.');
-  }
-
-  const safetyItems = parseReceiptOrStatementDeterministic(ocrText);
-
-  const ready = await ensureWorkerReady();
-  if (!ready) {
-    return { ocrText, items: safetyItems };
-  }
-
-  // Bank statement screenshot (multiple transactions)
-  if (safetyItems.length > 1) {
-    const enriched = await enrichBatchWithLLM(safetyItems, onStage);
-    return { ocrText, items: enriched };
-  }
-
-  // Single receipt / NFC-e / card slip / PIX receipt -> FULL LLM extraction!
-  onStage?.('Organizando dados da nota...');
-  const llmItem = await extractSingleReceiptWithLLM(ocrText, safetyItems[0]);
-
-  if (llmItem) {
-    return { ocrText, items: [llmItem] };
-  }
-
-  return { ocrText, items: safetyItems };
-}
-
-async function classifyVoiceCategory(cleaned, type) {
-  const allowedCats = (type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((c) => c.id);
-  if (workerReady) {
-    try {
-      const reply = await callWorker(
-        'generate',
-        {
-          messages: [
-            {
-              role: 'system',
-              content: `Classifique a frase financeira em APENAS UMA categoria da lista: ${allowedCats.join(', ')}. Exemplos: "farmácia" -> Saúde, "mercado" -> Mercado, "uber/gasolina" -> Transporte, "restaurante/ifood" -> Alimentação. Responda SOMENTE o nome exato da categoria.`,
-            },
-            { role: 'user', content: cleaned },
-          ],
-          maxNewTokens: 12,
-          doSample: false,
-          temperature: 0.0,
-        },
-        15000
-      );
-      const raw = String(reply || '').trim().toLowerCase();
-      const matched =
-        allowedCats.find((c) => c.toLowerCase() === raw) ||
-        allowedCats.find((c) => raw.includes(c.toLowerCase()));
-      if (matched && matched !== 'Outros') return matched;
-    } catch {}
-  }
-  return guessCategory(cleaned, type);
-}
-
-export async function analyzeVoiceTranscript(transcript) {
-  const cleaned = String(transcript || '').trim();
-  if (!cleaned) {
-    throw new Error('Descreva o gasto ou rendimento antes de analisar.');
-  }
-
-  const currencyMeta = getCurrencyMeta(getActiveCurrency());
-  const expenseCats = EXPENSE_CATEGORIES.map((c) => c.id).join(', ');
-  const incomeCats = INCOME_CATEGORIES.map((c) => c.id).join(', ');
-  const today = getTodayStr();
-  const nowTime = new Date().toTimeString().slice(0, 5);
-
-  const fallbackType = /recebi|ganhei|sal[aá]rio|lucro|entrou|entrada|rendimento|pr[oó]-?labore|pagamento recebido|transfer[eê]ncia recebida|pix recebido|empr[eé]stimo/i.test(cleaned)
-    ? 'income'
-    : 'expense';
-
-  const fallbackMoneyMatch = cleaned.match(/(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+(?:[.,]\d{1,2})?)/);
-  const fallbackAmount = fallbackMoneyMatch ? parseBRNumber(fallbackMoneyMatch[1]) : 0;
-
-  const safetyItem = {
-    type: fallbackType,
-    title: cleaned.slice(0, 55),
-    amount: fallbackAmount > 0 ? Number(fallbackAmount.toFixed(2)) : 0,
-    category: guessCategory(cleaned, fallbackType),
-    date: today,
-    time: nowTime,
-    payment_method: /pix/i.test(cleaned)
-      ? 'pix'
-      : /cr[eé]dito/i.test(cleaned)
-      ? 'credit'
-      : /d[eé]bito/i.test(cleaned)
-      ? 'debit'
-      : /dinheiro/i.test(cleaned)
-      ? 'cash'
-      : /boleto/i.test(cleaned)
-      ? 'boleto'
-      : /transf/i.test(cleaned)
-      ? 'transfer'
-      : 'other',
-    source: 'manual',
-    notes: 'Registrado por áudio',
-  };
-
-  const ready = await ensureWorkerReady();
-  if (!ready) return safetyItem;
-
-  let resultItem = { ...safetyItem };
-
-  try {
-    const reply = await callWorker(
-      'generate',
-      {
-        messages: [
-          {
-            role: 'system',
-            content: `Extraia os dados financeiros da frase em português brasileiro e responda SOMENTE um JSON válido:
-{"type":"expense"|"income","title":"descrição curta","amount":numero_decimal,"category":"categoria exata","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}.
-Moeda: ${currencyMeta.code}. Data de hoje: ${today}. Hora atual: ${nowTime}.
-Categorias expense: ${expenseCats}.
-Categorias income: ${incomeCats}.
-Responda SOMENTE o JSON.`,
-          },
-          {
-            role: 'user',
-            content: cleaned,
-          },
-        ],
-        maxNewTokens: 72,
-        doSample: false,
-        temperature: 0.0,
-      },
-      18000
-    );
-
-    const jsonMatch = String(reply || '').match(/\{[\s\S]*\}/);
-    if (jsonMatch) {
-      const obj = JSON.parse(jsonMatch[0]);
-      const type = obj.type === 'income' ? 'income' : 'expense';
-      const allowedCats = (type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((c) => c.id);
-      const rawCat = String(obj.category || '').trim().toLowerCase();
-      const category =
-        allowedCats.find((c) => c.toLowerCase() === rawCat) ||
-        allowedCats.find((c) => rawCat.includes(c.toLowerCase())) ||
-        'Outros';
-      const amount = parseBRNumber(obj.amount) || safetyItem.amount;
-
-      resultItem = {
-        type,
-        title: String(obj.title || '').trim().slice(0, 60) || safetyItem.title,
-        amount: amount > 0 ? Number(amount.toFixed(2)) : 0,
-        category,
-        date: /^\d{4}-\d{2}-\d{2}$/.test(String(obj.date || '')) ? String(obj.date) : today,
-        time: /^\d{2}:\d{2}/.test(String(obj.time || '')) ? String(obj.time).slice(0, 5) : nowTime,
-        payment_method: ['pix', 'credit', 'debit', 'cash', 'transfer', 'boleto', 'other'].includes(obj.payment_method)
-          ? obj.payment_method
-          : safetyItem.payment_method,
-        source: 'manual',
-        notes: 'Registrado por áudio',
-      };
+      if (merged.length > 0 && baseItems.length > merged.length) {
+        return baseItems.map((fb, idx) => merged[idx] || fb);
+      }
     }
   } catch (err) {
     console.warn('[AI Voice] Fallback:', err);
   }
 
-  // Dedicated LLM category check whenever the JSON step returned "Outros"
-  if (!resultItem.category || resultItem.category === 'Outros') {
-    resultItem.category = await classifyVoiceCategory(cleaned, resultItem.type);
-  }
-
-  return resultItem;
+  return baseItems.length > 0
+    ? baseItems
+    : [
+        {
+          type: 'expense',
+          title: cleaned.slice(0, 55),
+          amount: 0,
+          category: guessCategory(cleaned, 'expense'),
+          date: today,
+          time: nowTime,
+          payment_method: guessPaymentMethod(cleaned),
+          source: 'voice_ai',
+          notes: 'Registrado por áudio',
+        },
+      ];
 }
 
 /**
- * Full LLM-first PDF bank statement & invoice analyzer.
- * Extracts selectable text via pdfjs-dist (up to 500 transactions), then enriches
- * every batch via the local LLM inside the Web Worker.
- */
-export async function analyzeStatementPDF(pdfFile, onStage) {
-  const { extractTextFromPDF } = await import('./pdfExtractor.js');
-  const { text, pageCount } = await extractTextFromPDF(pdfFile, onStage);
-
-  if (!text || text.length < 10) {
-    throw new Error(
-      'Este PDF parece ser apenas uma imagem escaneada (sem texto selecionável). Envie um print da tela ou o PDF original gerado pelo banco.'
-    );
-  }
-
-  onStage?.(`Estruturando ${pageCount} ${pageCount === 1 ? 'página' : 'páginas'}...`);
-  const rawItems = parseReceiptOrStatementDeterministic(text, {
-    forceStatement: true,
-    maxItems: 500,
-    sourceOverride: 'statement_ai',
-  });
-
-  if (!rawItems.length) {
-    throw new Error('Não encontramos transações com valores monetários neste PDF.');
-  }
-
-  const ready = await ensureWorkerReady();
-  const enrichedItems = ready
-    ? await enrichBatchWithLLM(rawItems, onStage)
-    : rawItems;
-
-  return { ocrText: text, items: enrichedItems, pageCount };
-}
-
-/**
- * Generates a complete Portuguese financial summary inside the Web Worker.
+ * Generates a concise, actionable Portuguese financial summary for a given period.
  */
 export async function generateFinancialSummary(stats, periodLabel) {
   const {
@@ -704,7 +427,7 @@ export async function generateFinancialSummary(stats, periodLabel) {
     .join('\n');
 
   if (transactionCount === 0) {
-    return `${structuredHeader}\n\nAinda não há lançamentos registrados neste período. Suba uma foto de nota fiscal, comprovante, extrato ou PDF (ou adicione manualmente) para receber uma análise detalhada da IA.`;
+    return `${structuredHeader}\n\nAinda não há lançamentos registrados neste período. Grave um áudio ou adicione manualmente para receber uma análise completa.`;
   }
 
   let aiCommentary = '';
@@ -748,5 +471,5 @@ export async function generateFinancialSummary(stats, periodLabel) {
     }
   }
 
-  return `${structuredHeader}\n\n### Diagnóstico e Recomendações da IA\n${aiCommentary}`;
+  return `${structuredHeader}\n\n### Diagnóstico e Recomendações\n${aiCommentary}`;
 }
