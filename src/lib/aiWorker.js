@@ -55,7 +55,7 @@ async function loadModel() {
               progress: pct,
               loaded: totalLoaded,
               total: totalSize,
-              stage: `Baixando modelo local (${fileKey.split('/').pop()})...`,
+              stage: 'Preparando recursos inteligentes...',
             },
           });
         } else if (info.status === 'initiate') {
@@ -66,13 +66,13 @@ async function loadModel() {
               progress: Math.max(3, Math.round(info.progress || 3)),
               loaded: 0,
               total: 0,
-              stage: 'Conectando ao cache local...',
+              stage: 'Conectando...',
             },
           });
         } else if (info.status === 'done') {
           self.postMessage({
             type: 'progress',
-            payload: { status: 'loading', progress: 96, loaded: 0, total: 0, stage: 'Carregando modelo em segundo plano...' },
+            payload: { status: 'loading', progress: 96, loaded: 0, total: 0, stage: 'Finalizando configuração...' },
           });
         }
       };
@@ -86,7 +86,7 @@ async function loadModel() {
 
       self.postMessage({
         type: 'progress',
-        payload: { status: 'ready', progress: 100, loaded: 0, total: 0, stage: 'Ambiente de IA pronto!' },
+        payload: { status: 'ready', progress: 100, loaded: 0, total: 0, stage: 'Assistente pronto!' },
       });
 
       return llmPipeline;
@@ -99,7 +99,7 @@ async function loadModel() {
           progress: 0,
           loaded: 0,
           total: 0,
-          stage: 'Falha ao baixar o modelo local.',
+          stage: 'Falha ao preparar o assistente.',
           error: err?.message || String(err),
         },
       });

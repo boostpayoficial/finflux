@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Sparkles,
   FileText,
+  Mic,
 } from 'lucide-react';
 import { useAI } from '../context/AIContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -26,12 +27,13 @@ import {
 } from '../lib/format.js';
 import CurrencyInput from './CurrencyInput.jsx';
 
-export default function ScanModal({ isOpen, onClose, onSaved }) {
+export default function ScanModal({ isOpen, onClose, onSaved, onOpenVoice }) {
   const { user } = useAuth();
   const currency = user?.currency || 'BRL';
   const currencyMeta = getCurrencyMeta(currency);
   const { isReady, status, progress, loaded, total, stage, error: aiError, retry } = useAI();
   const fileInputRef = useRef(null);
+  const cameraInputRef = useRef(null);
 
   const [previewUrl, setPreviewUrl] = useState(null);
   const [pdfInfo, setPdfInfo] = useState(null);
@@ -154,9 +156,9 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
               <Camera className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white">Escanear Nota ou Extrato</h2>
+              <h2 className="text-base font-bold text-white">Novo Registro Inteligente</h2>
               <p className="text-[11px] text-slate-400">
-                Processado 100% no seu dispositivo com IA local
+                Tire foto, suba PDF ou grave um áudio
               </p>
             </div>
           </div>
@@ -182,13 +184,13 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
             <div>
               <h3 className="text-sm font-bold text-white">
                 {status === 'error'
-                  ? 'Erro ao baixar o modelo de IA'
-                  : 'Preparando o ambiente de IA...'}
+                  ? 'Erro ao preparar o assistente'
+                  : 'Preparando seu assistente...'}
               </h3>
               <p className="text-xs text-slate-400 mt-1">
                 {status === 'error'
                   ? aiError || 'Verifique sua internet e tente novamente.'
-                  : 'Para garantir total privacidade e leitura precisa das notas e extratos, o modelo local está sendo baixado para o cache do seu aparelho. Não feche o aplicativo até finalizar.'}
+                  : 'Estamos preparando tudo para ler suas notas, extratos e áudios. Não feche o aplicativo até finalizar.'}
               </p>
             </div>
 
@@ -224,7 +226,17 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Hidden file input (Images + PDF statements) */}
+            {/* Dedicated Camera input (opens rear camera directly on mobile!) */}
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+
+            {/* Gallery / PDF file picker */}
             <input
               ref={fileInputRef}
               type="file"
@@ -233,27 +245,49 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
               className="hidden"
             />
 
-            {/* Upload area */}
+            {/* Upload / Camera / Audio options */}
             {!previewUrl && !pdfInfo && !processing && items.length === 0 && (
               <div className="space-y-3">
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  className="w-full border-2 border-dashed border-emerald-500/35 hover:border-emerald-400 bg-emerald-500/5 hover:bg-emerald-500/10 rounded-3xl p-8 flex flex-col items-center justify-center text-center transition active:scale-[0.99]"
-                >
-                  <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 flex items-center justify-center text-emerald-400 mb-3">
-                    <Upload className="w-7 h-7" />
-                  </div>
-                  <p className="text-sm font-semibold text-white">
-                    Subir foto, print ou extrato em PDF
-                  </p>
-                  <p className="text-xs text-slate-400 mt-1 max-w-xs">
-                    Nota fiscal (NFC-e), comprovante, print ou extrato bancário completo em PDF (até 500 lançamentos).
-                  </p>
-                </button>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="border-2 border-dashed border-emerald-500/40 hover:border-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/15 rounded-3xl p-5 flex flex-col items-center justify-center text-center transition active:scale-[0.98]"
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 flex items-center justify-center text-emerald-300 mb-2.5">
+                      <Camera className="w-6 h-6" />
+                    </div>
+                    <p className="text-sm font-semibold text-white">Tirar foto</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">Abrir câmera</p>
+                  </button>
 
-                <div className="flex items-center justify-center gap-1.5 text-[11px] text-emerald-400/90">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Processamento local — nada é enviado para APIs externas</span>
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    className="border-2 border-dashed border-slate-600/70 hover:border-emerald-400/70 bg-slate-800/40 hover:bg-slate-800/70 rounded-3xl p-5 flex flex-col items-center justify-center text-center transition active:scale-[0.98]"
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-slate-700/70 flex items-center justify-center text-slate-200 mb-2.5">
+                      <Upload className="w-6 h-6" />
+                    </div>
+                    <p className="text-sm font-semibold text-white">Galeria / PDF</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">Print ou extrato</p>
+                  </button>
+                </div>
+
+                {onOpenVoice && (
+                  <button
+                    onClick={() => {
+                      handleClose();
+                      onOpenVoice();
+                    }}
+                    className="w-full flex items-center justify-center gap-2 rounded-2xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/70 py-3.5 text-xs font-semibold text-emerald-300 transition active:scale-[0.98]"
+                  >
+                    <Mic className="w-4 h-4" />
+                    Registrar por áudio
+                  </button>
+                )}
+
+                <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Nota fiscal, comprovante, extrato em imagem ou PDF</span>
                 </div>
               </div>
             )}
@@ -308,7 +342,7 @@ export default function ScanModal({ isOpen, onClose, onSaved }) {
                 <Loader2 className="w-5 h-5 text-emerald-400 animate-spin shrink-0" />
                 <div>
                   <p className="text-xs font-semibold text-emerald-200">
-                    Analisando imagem com IA local...
+                    Analisando documento...
                   </p>
                   <p className="text-[11px] text-emerald-200/75 mt-0.5">
                     {processStage || 'Extraindo estabelecimento, data, hora e valores...'}

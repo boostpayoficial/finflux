@@ -9,7 +9,7 @@ export function AIProvider({ children, enabled = true }) {
     progress: 0,
     loaded: 0,
     total: 0,
-    stage: 'Preparando ambiente de IA...',
+    stage: 'Preparando seu assistente...',
     error: null,
     modelId: MODEL_ID,
   });
@@ -21,7 +21,7 @@ export function AIProvider({ children, enabled = true }) {
       ...prev,
       status: 'downloading',
       error: null,
-      stage: 'Preparando ambiente de IA local...',
+      stage: 'Preparando seu assistente...',
       progress: prev.progress > 0 ? prev.progress : 2,
     }));
 

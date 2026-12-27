@@ -159,7 +159,7 @@ export default function SummaryView() {
           Resumo Financeiro com IA
         </h2>
         <p className="text-xs text-slate-400 mt-0.5">
-          Análise completa gerada localmente no seu dispositivo pelo período que você escolher.
+          Análise completa do período que você escolher.
         </p>
       </div>
 
@@ -234,12 +234,12 @@ export default function SummaryView() {
           {generating ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              Gerando análise com IA local...
+              Gerando análise financeira...
             </>
           ) : !isReady ? (
             <>
               <Lock className="w-4 h-4" />
-              Gerar resumo rápido (IA baixando {progress}%)
+              Gerar resumo rápido ({progress}%)
             </>
           ) : (
             <>

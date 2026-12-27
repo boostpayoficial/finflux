@@ -474,6 +474,110 @@ export async function analyzeReceiptImage(imageFile, onStage) {
   return { ocrText, items: safetyItems };
 }
 
+export async function analyzeVoiceTranscript(transcript) {
+  const cleaned = String(transcript || '').trim();
+  if (!cleaned) {
+    throw new Error('Descreva o gasto ou rendimento antes de analisar.');
+  }
+
+  const currencyMeta = getCurrencyMeta(getActiveCurrency());
+  const expenseCats = EXPENSE_CATEGORIES.map((c) => c.id).join(', ');
+  const incomeCats = INCOME_CATEGORIES.map((c) => c.id).join(', ');
+  const today = getTodayStr();
+  const nowTime = new Date().toTimeString().slice(0, 5);
+
+  const fallbackType = /recebi|ganhei|sal[aá]rio|lucro|entrou|entrada|rendimento|pr[oó]-?labore|pagamento recebido|transfer[eê]ncia recebida|pix recebido|empr[eé]stimo/i.test(cleaned)
+    ? 'income'
+    : 'expense';
+
+  const fallbackMoneyMatch = cleaned.match(/(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+(?:[.,]\d{1,2})?)/);
+  const fallbackAmount = fallbackMoneyMatch ? parseBRNumber(fallbackMoneyMatch[1]) : 0;
+
+  const safetyItem = {
+    type: fallbackType,
+    title: cleaned.slice(0, 55),
+    amount: fallbackAmount > 0 ? Number(fallbackAmount.toFixed(2)) : 0,
+    category: fallbackType === 'income' ? 'Salário' : 'Outros',
+    date: today,
+    time: nowTime,
+    payment_method: /pix/i.test(cleaned)
+      ? 'pix'
+      : /cr[eé]dito/i.test(cleaned)
+      ? 'credit'
+      : /d[eé]bito/i.test(cleaned)
+      ? 'debit'
+      : /dinheiro/i.test(cleaned)
+      ? 'cash'
+      : /boleto/i.test(cleaned)
+      ? 'boleto'
+      : /transf/i.test(cleaned)
+      ? 'transfer'
+      : 'other',
+    source: 'manual',
+    notes: 'Registrado por áudio',
+  };
+
+  if (!workerReady) return safetyItem;
+
+  try {
+    const reply = await callWorker(
+      'generate',
+      {
+        messages: [
+          {
+            role: 'system',
+            content: `Extraia os dados financeiros da frase em português brasileiro e responda SOMENTE um JSON válido:
+{"type":"expense"|"income","title":"descrição curta","amount":numero_decimal,"category":"categoria exata","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}.
+Moeda: ${currencyMeta.code}. Data de hoje: ${today}. Hora atual: ${nowTime}.
+Categorias expense: ${expenseCats}.
+Categorias income: ${incomeCats}.
+Responda SOMENTE o JSON.`,
+          },
+          {
+            role: 'user',
+            content: cleaned,
+          },
+        ],
+        maxNewTokens: 120,
+        doSample: false,
+        temperature: 0.0,
+      },
+      25000
+    );
+
+    const jsonMatch = String(reply || '').match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      const obj = JSON.parse(jsonMatch[0]);
+      const type = obj.type === 'income' ? 'income' : 'expense';
+      const allowedCats = (type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((c) => c.id);
+      const rawCat = String(obj.category || '').trim().toLowerCase();
+      const category =
+        allowedCats.find((c) => c.toLowerCase() === rawCat) ||
+        allowedCats.find((c) => rawCat.includes(c.toLowerCase())) ||
+        safetyItem.category;
+      const amount = parseBRNumber(obj.amount) || safetyItem.amount;
+
+      return {
+        type,
+        title: String(obj.title || '').trim().slice(0, 60) || safetyItem.title,
+        amount: amount > 0 ? Number(amount.toFixed(2)) : 0,
+        category,
+        date: /^\d{4}-\d{2}-\d{2}$/.test(String(obj.date || '')) ? String(obj.date) : today,
+        time: /^\d{2}:\d{2}/.test(String(obj.time || '')) ? String(obj.time).slice(0, 5) : nowTime,
+        payment_method: ['pix', 'credit', 'debit', 'cash', 'transfer', 'boleto', 'other'].includes(obj.payment_method)
+          ? obj.payment_method
+          : safetyItem.payment_method,
+        source: 'manual',
+        notes: 'Registrado por áudio',
+      };
+    }
+  } catch (err) {
+    console.warn('[AI Voice] Fallback:', err);
+  }
+
+  return safetyItem;
+}
+
 /**
  * Full LLM-first PDF bank statement & invoice analyzer.
  * Extracts selectable text via pdfjs-dist (up to 500 transactions), then enriches

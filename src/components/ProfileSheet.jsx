@@ -174,9 +174,9 @@ export default function ProfileSheet({ isOpen, onClose, onGoToAdmin, onGoToSumma
           <div className="flex items-center gap-2.5">
             <Sparkles className={`w-4 h-4 ${isReady ? 'text-emerald-400' : 'text-amber-400'}`} />
             <div>
-              <p className="text-xs font-semibold text-white">IA Local no Navegador</p>
+              <p className="text-xs font-semibold text-white">Assistente Inteligente</p>
               <p className="text-[11px] text-slate-400">
-                {isReady ? 'Pronta e carregada do cache' : `Preparando ambiente (${progress}%)`}
+                {isReady ? 'Pronto para uso' : `Preparando (${progress}%)`}
               </p>
             </div>
           </div>

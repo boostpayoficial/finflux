@@ -11,6 +11,7 @@ import {
   Calendar,
   ArrowUpRight,
   Lock,
+  Mic,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -38,6 +39,7 @@ export default function DashboardView({
   data,
   loading,
   onOpenScan,
+  onOpenVoice,
   onOpenManual,
   onGoToTransactions,
   onGoToSummary,
@@ -164,41 +166,49 @@ export default function DashboardView({
       </div>
 
       {/* Quick Actions */}
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-5 gap-1.5">
         <button
           onClick={onOpenScan}
-          className={`flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl border transition active:scale-95 ${
+          className={`flex flex-col items-center justify-center gap-1 py-2.5 px-1 rounded-2xl border transition active:scale-95 ${
             isReady
               ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
               : 'bg-slate-800/60 border-slate-700 text-slate-400'
           }`}
         >
-          {isReady ? <Camera className="w-5 h-5" /> : <Lock className="w-4 h-4" />}
-          <span className="text-[11px] font-medium">Nota/Print</span>
+          {isReady ? <Camera className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+          <span className="text-[10px] font-medium">Foto/PDF</span>
+        </button>
+
+        <button
+          onClick={onOpenVoice}
+          className="flex flex-col items-center justify-center gap-1 py-2.5 px-1 rounded-2xl glass-card text-teal-300 hover:border-teal-500/30 transition active:scale-95"
+        >
+          <Mic className="w-4 h-4" />
+          <span className="text-[10px] font-medium">Áudio</span>
         </button>
 
         <button
           onClick={() => onOpenManual('expense')}
-          className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl glass-card text-rose-300 hover:border-rose-500/30 transition active:scale-95"
+          className="flex flex-col items-center justify-center gap-1 py-2.5 px-1 rounded-2xl glass-card text-rose-300 hover:border-rose-500/30 transition active:scale-95"
         >
-          <Plus className="w-5 h-5" />
-          <span className="text-[11px] font-medium">Gasto</span>
+          <Plus className="w-4 h-4" />
+          <span className="text-[10px] font-medium">Gasto</span>
         </button>
 
         <button
           onClick={() => onOpenManual('income')}
-          className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl glass-card text-emerald-300 hover:border-emerald-500/30 transition active:scale-95"
+          className="flex flex-col items-center justify-center gap-1 py-2.5 px-1 rounded-2xl glass-card text-emerald-300 hover:border-emerald-500/30 transition active:scale-95"
         >
-          <TrendingUp className="w-5 h-5" />
-          <span className="text-[11px] font-medium">Rendimento</span>
+          <TrendingUp className="w-4 h-4" />
+          <span className="text-[10px] font-medium">Renda</span>
         </button>
 
         <button
           onClick={onGoToSummary}
-          className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl glass-card text-cyan-300 hover:border-cyan-500/30 transition active:scale-95"
+          className="flex flex-col items-center justify-center gap-1 py-2.5 px-1 rounded-2xl glass-card text-cyan-300 hover:border-cyan-500/30 transition active:scale-95"
         >
-          <Sparkles className="w-5 h-5" />
-          <span className="text-[11px] font-medium">Resumo IA</span>
+          <Sparkles className="w-4 h-4" />
+          <span className="text-[10px] font-medium">Resumo</span>
         </button>
       </div>
 

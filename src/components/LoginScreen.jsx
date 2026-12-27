@@ -117,7 +117,7 @@ export default function LoginScreen() {
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-white">FinFlux</h1>
           <p className="text-sm text-slate-400 mt-1 text-center">
-            Suas finanças organizadas com IA local
+            Suas finanças organizadas automaticamente
           </p>
         </div>
 

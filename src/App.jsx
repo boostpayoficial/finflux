@@ -13,6 +13,7 @@ import IncomeView from './components/IncomeView.jsx';
 import SummaryView from './components/SummaryView.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
 import ScanModal from './components/ScanModal.jsx';
+import VoiceModal from './components/VoiceModal.jsx';
 import ManualEntryModal from './components/ManualEntryModal.jsx';
 import ProfileSheet from './components/ProfileSheet.jsx';
 
@@ -25,6 +26,7 @@ function AuthenticatedApp() {
   const [refreshKey, setRefreshKey] = useState(0);
 
   const [scanOpen, setScanOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualType, setManualType] = useState('expense');
   const [editingTx, setEditingTx] = useState(null);
@@ -115,6 +117,7 @@ function AuthenticatedApp() {
               data={dashboardData}
               loading={loadingDash}
               onOpenScan={() => setScanOpen(true)}
+              onOpenVoice={() => setVoiceOpen(true)}
               onOpenManual={openManual}
               onGoToTransactions={() => setActiveTab('transactions')}
               onGoToSummary={() => setActiveTab('summary')}
@@ -157,6 +160,13 @@ function AuthenticatedApp() {
         <ScanModal
           isOpen={scanOpen}
           onClose={() => setScanOpen(false)}
+          onSaved={triggerRefresh}
+          onOpenVoice={() => setVoiceOpen(true)}
+        />
+
+        <VoiceModal
+          isOpen={voiceOpen}
+          onClose={() => setVoiceOpen(false)}
           onSaved={triggerRefresh}
         />
 

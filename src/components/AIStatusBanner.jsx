@@ -18,7 +18,7 @@ export default function AIStatusBanner() {
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <div>
               <p className="text-xs font-semibold text-amber-200">
-                Não foi possível preparar a IA local
+                Não foi possível preparar o assistente
               </p>
               <p className="text-[11px] text-amber-200/75 mt-0.5">
                 {error || 'Verifique sua conexão e tente novamente.'}
@@ -46,10 +46,10 @@ export default function AIStatusBanner() {
           </div>
           <div className="min-w-0">
             <p className="text-xs font-semibold text-emerald-200 truncate">
-              Preparando ambiente de IA local...
+              Preparando seu assistente...
             </p>
             <p className="text-[11px] text-emerald-200/75 truncate">
-              Não feche o app até finalizar o download
+              Não feche o app até finalizar
             </p>
           </div>
         </div>
