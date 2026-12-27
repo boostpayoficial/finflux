@@ -305,17 +305,45 @@ export default function ScanModal({ isOpen, onClose, onSaved, onOpenVoice }) {
               className="hidden"
             />
 
-            {/* Live In-App Camera View */}
+            {/* Live In-App Camera View with receipt framing guide */}
             {cameraOpen && (
               <div className="space-y-3">
-                <div className="relative rounded-2xl overflow-hidden bg-black border border-emerald-500/40">
+                <div className="relative rounded-2xl overflow-hidden bg-black border border-emerald-500/40 aspect-[3/4] max-h-[60vh] mx-auto">
                   <video
                     ref={videoRef}
                     autoPlay
                     playsInline
                     muted
-                    className="w-full max-h-80 object-cover"
+                    className="w-full h-full object-cover"
                   />
+
+                  {/* Subtle dark vignette + vertical receipt framing guide */}
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5">
+                    <div
+                      className="relative w-[78%] h-[82%] rounded-xl"
+                      style={{ boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.42)' }}
+                    >
+                      {/* Corner brackets */}
+                      <span className="absolute -top-0.5 -left-0.5 w-7 h-7 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl" />
+                      <span className="absolute -top-0.5 -right-0.5 w-7 h-7 border-t-4 border-r-4 border-emerald-400 rounded-tr-xl" />
+                      <span className="absolute -bottom-0.5 -left-0.5 w-7 h-7 border-b-4 border-l-4 border-emerald-400 rounded-bl-xl" />
+                      <span className="absolute -bottom-0.5 -right-0.5 w-7 h-7 border-b-4 border-r-4 border-emerald-400 rounded-br-xl" />
+
+                      {/* Subtle guide line for the bottom TOTAL area */}
+                      <div className="absolute bottom-6 left-3 right-3 border-t border-dashed border-emerald-300/60" />
+                    </div>
+
+                    <div className="absolute top-3 left-3 right-3 flex justify-center">
+                      <span className="rounded-full bg-black/70 px-3 py-1 text-[11px] font-semibold text-emerald-300 border border-emerald-400/30">
+                        Enquadre a nota inteira aqui
+                      </span>
+                    </div>
+                    <div className="absolute bottom-3 left-3 right-3 flex justify-center">
+                      <span className="rounded-full bg-black/70 px-3 py-1 text-[10px] text-slate-200">
+                        Deixe bem iluminado e com o TOTAL visível
+                      </span>
+                    </div>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button

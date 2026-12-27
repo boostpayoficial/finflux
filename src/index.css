@@ -26,8 +26,10 @@
   input,
   select,
   textarea,
-  button {
+  button,
+  a {
     font-family: inherit;
+    touch-action: manipulation;
   }
 
   /* Custom subtle scrollbars */
@@ -57,46 +59,53 @@
   padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
 }
 
+/* Optimized GPU-friendly surfaces for silky 60fps scrolling on Android/iOS */
 .glass-card {
-  background: linear-gradient(145deg, rgba(19, 28, 49, 0.92), rgba(15, 23, 42, 0.88));
+  background: linear-gradient(145deg, rgba(19, 28, 49, 0.96), rgba(15, 23, 42, 0.96));
   border: 1px solid rgba(148, 163, 184, 0.12);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
 }
 
 .glass-nav {
-  background: rgba(9, 15, 29, 0.86);
+  background: rgba(9, 15, 29, 0.97);
   border-top: 1px solid rgba(148, 163, 184, 0.12);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+}
+
+@media (min-width: 768px) {
+  .glass-nav {
+    background: rgba(9, 15, 29, 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
 }
 
 @keyframes fadeInUp {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 .animate-fade-in-up {
-  animation: fadeInUp 0.28s ease-out both;
+  animation: fadeInUp 0.18s ease-out both;
+  will-change: transform, opacity;
 }
 
 @keyframes slideUp {
   from {
     opacity: 0;
-    transform: translateY(32px);
+    transform: translate3d(0, 24px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 .animate-slide-up {
-  animation: slideUp 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: slideUp 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
