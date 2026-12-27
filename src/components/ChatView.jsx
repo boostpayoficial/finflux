@@ -123,7 +123,7 @@ export default function ChatView() {
       const stats = await apiRequest(
         `/api/summaries/stats?start=${encodeURIComponent(period.start)}&end=${encodeURIComponent(period.end)}`
       );
-      const answer = await askFinancialAssistant(question, stats, period.label);
+      const answer = await askFinancialAssistant(question, stats, period.label, messages);
       setMessages((prev) => [
         ...prev,
         {

@@ -653,7 +653,7 @@ export async function analyzeStatementPDF(pdfFile, onStage) {
  * Answers natural-language Portuguese questions about the user's real finances
  * for any detected/selected period, running strictly inside the Web Worker.
  */
-export async function askFinancialAssistant(question, stats, periodLabel) {
+export async function askFinancialAssistant(question, stats, periodLabel, conversationHistory = []) {
   const {
     totalIncome = 0,
     totalExpense = 0,
@@ -705,21 +705,35 @@ ${txLines || 'nenhum'}`;
 
   const qLower = String(question || '').toLowerCase();
 
-  // Exact financial goal / daily budget calculation (100% precise math, <1ms, zero hallucination!)
+  // Exact financial goal / daily budget calculation with multi-turn follow-up context
+  const followUpDaysMatch = qLower.match(/(?:pr[oó]ximos?|em)\s*(\d+)\s*dias?/);
+  const lastAssistantGoalMatch = [...conversationHistory]
+    .reverse()
+    .map((m) => String(m.text || '').toLowerCase())
+    .find((t) => /para sobrar|meta de/.test(t));
+
   const isGoalBudgetQuery =
     /(m[eé]dia|limite|posso|devo|consigo|m[aá]ximo).*(di[aá]ri|por\s*dia|ao\s*dia)/.test(qLower) ||
     /sobr(e|ar|a)\s*(?:r\$|us\$|\$|€)?\s*\d/.test(qLower) ||
-    /(guardar|poupar|economizar|meta\s*de)\s*(?:r\$|us\$|\$|€)?\s*\d/.test(qLower);
+    /(guardar|poupar|economizar|meta\s*de)\s*(?:r\$|us\$|\$|€)?\s*\d/.test(qLower) ||
+    (Boolean(followUpDaysMatch) && Boolean(lastAssistantGoalMatch));
 
   if (isGoalBudgetQuery) {
     const targetMatch = qLower.match(/(?:sobr(?:e|ar|a)|guardar|poupar|economizar|meta\s*(?:de)?|reservar)\s*(?:r\$|us\$|\$|€)?\s*(\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+)/);
-    const targetSavings = targetMatch ? parseBRNumber(targetMatch[1]) : 0;
+    let targetSavings = targetMatch ? parseBRNumber(targetMatch[1]) : 0;
+
+    // Inherit previous target from conversation context when user asks a follow-up like "e nos próximos 10 dias?"
+    if (!targetSavings && lastAssistantGoalMatch) {
+      const prevMatch = lastAssistantGoalMatch.match(/(?:para sobrar|meta de)\s*\*?\*?(?:r\$|us\$|\$|€)?\s*(\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+)/);
+      if (prevMatch) targetSavings = parseBRNumber(prevMatch[1]);
+    }
 
     const now = new Date();
     const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
     const todayDay = now.getDate();
     const remainingDaysAfterToday = Math.max(daysInMonth - todayDay, 1);
     const remainingDaysInclToday = Math.max(daysInMonth - todayDay + 1, 1);
+    const customDays = followUpDaysMatch ? Math.max(Number(followUpDaysMatch[1]) || 1, 1) : null;
 
     if (totalIncome <= 0) {
       return `Para calcular sua meta de **${formatBRL(targetSavings)}**, primeiro cadastre seus rendimentos do mês na aba **Rendas**. Até agora suas saídas somam **${formatBRL(totalExpense)}**.`;
@@ -731,6 +745,16 @@ ${txLines || 'nenhum'}`;
 
     if (availableToSpend < 0) {
       return `Atenção: com suas entradas de **${formatBRL(totalIncome)}** e gastos já realizados de **${formatBRL(totalExpense)}**, já faltam **${formatBRL(Math.abs(availableToSpend))}** para sobrar **${formatBRL(targetSavings)}** no fim do mês. Para atingir essa meta, seria necessário gerar uma renda extra de pelo menos **${formatBRL(Math.abs(availableToSpend))}** ou cortar gastos.`;
+    }
+
+    if (customDays) {
+      const customDaily = availableToSpend / customDays;
+      return [
+        `Considerando a meta de sobrar **${formatBRL(targetSavings)}** nos próximos **${customDays} dias**:`,
+        `- **Disponível para gastar:** **${formatBRL(availableToSpend)}**`,
+        `- **Limite diário:** **${formatBRL(customDaily)}/dia**`,
+        `- **Já gasto no período:** ${formatBRL(totalExpense)}`,
+      ].join('\n');
     }
 
     const dailyLimitAfterToday = availableToSpend / remainingDaysAfterToday;
@@ -779,6 +803,14 @@ ${txLines || 'nenhum'}`;
 
   if (workerReady) {
     try {
+      const recentTurns = conversationHistory
+        .filter((m) => m.id !== 'welcome')
+        .slice(-4)
+        .map((m) => ({
+          role: m.role === 'user' ? 'user' : 'assistant',
+          content: String(m.text || '').slice(0, 260),
+        }));
+
       const reply = await callWorker(
         'generate',
         {
@@ -786,11 +818,12 @@ ${txLines || 'nenhum'}`;
             {
               role: 'system',
               content:
-                'Assistente financeiro FinFlux. Responda em português do Brasil, curto e objetivo, usando SOMENTE os números abaixo.',
+                `Assistente financeiro FinFlux. Responda em português do Brasil, curto e objetivo, usando SOMENTE os números abaixo:\n${dataContext}`,
             },
+            ...recentTurns,
             {
               role: 'user',
-              content: `${dataContext}\n\nPergunta: ${question}`,
+              content: question,
             },
           ],
           maxNewTokens: 72,
