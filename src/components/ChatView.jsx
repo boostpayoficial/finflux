@@ -71,10 +71,13 @@ function detectPeriodFromQuestion(question, fallbackPreset) {
   return { label: 'Este mês', start: fmtDate(s), end: today };
 }
 
-function renderBold(text) {
+function renderMarkdown(text) {
   return String(text || '')
+    .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/\*\*(.*?)\*\*/g, '<strong class="text-white font-semibold">$1</strong>')
+    .replace(/>/g, '&gt;')
+    .replace(/\*\*(.+?)\*\*/g, '<strong class="text-white font-semibold">$1</strong>')
+    .replace(/(?<!\*)\*([^*\n]+?)\*(?!\*)/g, '<em class="text-slate-100 italic">$1</em>')
     .replace(/\n/g, '<br/>');
 }
 
@@ -214,7 +217,7 @@ export default function ChatView() {
               }`}
             >
               {m.role === 'assistant' ? (
-                <div dangerouslySetInnerHTML={{ __html: renderBold(m.text) }} />
+                <div dangerouslySetInnerHTML={{ __html: renderMarkdown(m.text) }} />
               ) : (
                 m.text
               )}

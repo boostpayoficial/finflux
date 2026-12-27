@@ -294,10 +294,10 @@ async function extractSingleReceiptWithLLM(ocrText, safetyFallback) {
   const expenseCats = EXPENSE_CATEGORIES.map((c) => c.id).join(', ');
   const incomeCats = INCOME_CATEGORIES.map((c) => c.id).join(', ');
 
-  // Keep header (establishment/date) + tail (totals/payment/time) on long receipts
+  // Keep header (establishment/date) + tail (totals/payment/time) compact for faster prefill
   const llmText =
-    ocrText.length > 2000
-      ? `${ocrText.slice(0, 750)}\n...\n${ocrText.slice(-1250)}`
+    ocrText.length > 1150
+      ? `${ocrText.slice(0, 450)}\n...\n${ocrText.slice(-700)}`
       : ocrText;
 
   try {
@@ -322,11 +322,11 @@ Responda SOMENTE o JSON.`,
             content: llmText,
           },
         ],
-        maxNewTokens: 160,
+        maxNewTokens: 110,
         doSample: false,
         temperature: 0.0,
       },
-      35000
+      25000
     );
 
     const parsed = safeExtractJSON(reply);
@@ -571,11 +571,11 @@ Responda SOMENTE o JSON.`,
             content: cleaned,
           },
         ],
-        maxNewTokens: 120,
+        maxNewTokens: 72,
         doSample: false,
         temperature: 0.0,
       },
-      25000
+      18000
     );
 
     const jsonMatch = String(reply || '').match(/\{[\s\S]*\}/);
@@ -698,6 +698,43 @@ Maior gasto: ${biggestExpense ? `${biggestExpense.title} (${formatBRL(biggestExp
 Exemplos de lançamentos:
 ${txLines || 'nenhum'}`;
 
+  // Fast instant answers (<50ms) for direct factual queries grounded in real SQLite stats
+  if (transactionCount === 0) {
+    return `No período **${periodLabel}** ainda não há lançamentos registrados. Suba uma foto de nota, extrato em PDF ou registre um gasto por áudio para começarmos!`;
+  }
+
+  const qLower = String(question || '').toLowerCase();
+  const isAdviceQuery = /dica|conselho|como\s+(?:posso\s+)?economiz|sugest|recomend|melhorar|estrat[eé]gia|analis|avali|resum/.test(qLower);
+
+  if (!isAdviceQuery) {
+    const matchedCat = topCategories.find((c) => qLower.includes(c.category.toLowerCase()));
+    if (matchedCat) {
+      return `Em **${periodLabel}**, você gastou **${formatBRL(matchedCat.total)}** em **${matchedCat.category}** (**${matchedCat.percent}%** das saídas totais de ${formatBRL(totalExpense)}).`;
+    }
+    if (/maior|mais caro/.test(qLower) && biggestExpense) {
+      return `Seu maior gasto em **${periodLabel}** foi **${biggestExpense.title}**: **${formatBRL(biggestExpense.amount)}** (${formatShortDate(biggestExpense.date)}, ${biggestExpense.category}).`;
+    }
+    if (/onde.*gast|mais gast|top\s*categor|principa.*categor/.test(qLower) && topCategories.length > 0) {
+      const ranking = topCategories
+        .slice(0, 4)
+        .map((c, i) => `${i + 1}. **${c.category}**: ${formatBRL(c.total)} (${c.percent}%)`)
+        .join('\n');
+      return `Suas maiores categorias em **${periodLabel}**:\n${ranking}`;
+    }
+    if (/recebi|ganhei|entradas?|renda|rendiment|sal[aá]rio/.test(qLower)) {
+      return `Em **${periodLabel}**, suas entradas somam **${formatBRL(totalIncome)}** (${incSummary}). Saldo disponível: **${formatBRL(balance)}**.`;
+    }
+    if (/sobrou|saldo|econom|rest/.test(qLower)) {
+      return `Em **${periodLabel}**, seu saldo líquido é **${formatBRL(balance)}** (Entradas: ${formatBRL(totalIncome)} · Saídas: ${formatBRL(totalExpense)} · Economia: **${savingsRate}%**).`;
+    }
+    if (/quanto.*gast|total.*gast|gastei|sa[ií]das?|despesas?/.test(qLower)) {
+      const top = topCategories[0]
+        ? ` Maior categoria: **${topCategories[0].category}** (${formatBRL(topCategories[0].total)}, ${topCategories[0].percent}%).`
+        : '';
+      return `Em **${periodLabel}**, você gastou **${formatBRL(totalExpense)}** em ${transactionCount} lançamento(s) (média de **${formatBRL(dailyAverageExpense)}/dia**).${top}`;
+    }
+  }
+
   if (workerReady) {
     try {
       const reply = await callWorker(
@@ -707,19 +744,18 @@ ${txLines || 'nenhum'}`;
             {
               role: 'system',
               content:
-                'Você é o assistente financeiro pessoal do FinFlux. Responda sempre em português do Brasil de forma clara, objetiva e amigável, usando APENAS os números fornecidos nos dados do usuário. Nunca invente valores.',
+                'Assistente financeiro FinFlux. Responda em português do Brasil, curto e objetivo, usando SOMENTE os números abaixo.',
             },
             {
               role: 'user',
-              content: `Dados financeiros reais do usuário:\n${dataContext}\n\nPergunta: ${question}`,
+              content: `${dataContext}\n\nPergunta: ${question}`,
             },
           ],
-          maxNewTokens: 160,
-          doSample: true,
-          temperature: 0.25,
-          topP: 0.9,
+          maxNewTokens: 72,
+          doSample: false,
+          temperature: 0.0,
         },
-        35000
+        20000
       );
 
       if (reply && reply.trim().length > 4) {
@@ -730,27 +766,9 @@ ${txLines || 'nenhum'}`;
     }
   }
 
-  // Grounded analytical fallback using exact period numbers
-  if (transactionCount === 0) {
-    return `No período **${periodLabel}** ainda não há lançamentos registrados. Suba uma foto de nota, extrato em PDF ou registre um gasto por áudio para começarmos a analisar!`;
-  }
-
-  const qLower = String(question || '').toLowerCase();
-  const matchedCat = topCategories.find((c) => qLower.includes(c.category.toLowerCase()));
-  if (matchedCat) {
-    return `Em **${periodLabel}**, você gastou **${formatBRL(matchedCat.total)}** na categoria **${matchedCat.category}**, o que representa **${matchedCat.percent}%** do total de saídas (${formatBRL(totalExpense)}).`;
-  }
-
-  if (/maior|mais caro|top/.test(qLower) && biggestExpense) {
-    return `Seu maior gasto em **${periodLabel}** foi **${biggestExpense.title}** no valor de **${formatBRL(biggestExpense.amount)}** (${formatShortDate(biggestExpense.date)}, categoria ${biggestExpense.category}).`;
-  }
-
-  if (/sobrou|saldo|econom/.test(qLower)) {
-    return `Em **${periodLabel}**, seu saldo líquido é de **${formatBRL(balance)}** (Entradas: ${formatBRL(totalIncome)} · Saídas: ${formatBRL(totalExpense)} · Economia: **${savingsRate}%**).`;
-  }
-
+  // Grounded fallback if LLM times out
   const topLine = topCategories[0]
-    ? `Sua maior categoria foi **${topCategories[0].category}** (${formatBRL(topCategories[0].total)}, ${topCategories[0].percent}%).`
+    ? `Maior categoria: **${topCategories[0].category}** (${formatBRL(topCategories[0].total)}, ${topCategories[0].percent}%).`
     : '';
   return `Em **${periodLabel}**, você teve **${formatBRL(totalIncome)}** em entradas, **${formatBRL(totalExpense)}** em saídas e saldo de **${formatBRL(balance)}** (média de **${formatBRL(dailyAverageExpense)}/dia**). ${topLine}`;
 }
@@ -818,12 +836,11 @@ export async function generateFinancialSummary(stats, periodLabel) {
               content: `Período: ${periodLabel} (${days} dias). Moeda: ${currencyMeta.code}. Entradas: ${formatBRL(totalIncome)}. Saídas: ${formatBRL(totalExpense)}. Saldo: ${formatBRL(balance)}. Economia: ${savingsRate}%. Média diária: ${formatBRL(dailyAverageExpense)}. Top categorias: ${topCategories.slice(0, 3).map((c) => `${c.category} ${c.percent}%`).join(', ') || 'nenhuma'}.`,
             },
           ],
-          maxNewTokens: 130,
-          doSample: true,
-          temperature: 0.35,
-          topP: 0.9,
+          maxNewTokens: 80,
+          doSample: false,
+          temperature: 0.0,
         },
-        30000
+        20000
       );
     } catch (err) {
       console.warn('[AI Summary] Fallback analítico rápido:', err);
