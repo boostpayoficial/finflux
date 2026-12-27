@@ -16,6 +16,7 @@
  */
 import { createWorker } from 'tesseract.js';
 import {
+  guessCategory,
   parseBRNumber,
   parseReceiptOrStatementDeterministic,
   reconcileReceiptAmount,
@@ -474,6 +475,36 @@ export async function analyzeReceiptImage(imageFile, onStage) {
   return { ocrText, items: safetyItems };
 }
 
+async function classifyVoiceCategory(cleaned, type) {
+  const allowedCats = (type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((c) => c.id);
+  if (workerReady) {
+    try {
+      const reply = await callWorker(
+        'generate',
+        {
+          messages: [
+            {
+              role: 'system',
+              content: `Classifique a frase financeira em APENAS UMA categoria da lista: ${allowedCats.join(', ')}. Exemplos: "farmácia" -> Saúde, "mercado" -> Mercado, "uber/gasolina" -> Transporte, "restaurante/ifood" -> Alimentação. Responda SOMENTE o nome exato da categoria.`,
+            },
+            { role: 'user', content: cleaned },
+          ],
+          maxNewTokens: 12,
+          doSample: false,
+          temperature: 0.0,
+        },
+        15000
+      );
+      const raw = String(reply || '').trim().toLowerCase();
+      const matched =
+        allowedCats.find((c) => c.toLowerCase() === raw) ||
+        allowedCats.find((c) => raw.includes(c.toLowerCase()));
+      if (matched && matched !== 'Outros') return matched;
+    } catch {}
+  }
+  return guessCategory(cleaned, type);
+}
+
 export async function analyzeVoiceTranscript(transcript) {
   const cleaned = String(transcript || '').trim();
   if (!cleaned) {
@@ -497,7 +528,7 @@ export async function analyzeVoiceTranscript(transcript) {
     type: fallbackType,
     title: cleaned.slice(0, 55),
     amount: fallbackAmount > 0 ? Number(fallbackAmount.toFixed(2)) : 0,
-    category: fallbackType === 'income' ? 'Salário' : 'Outros',
+    category: guessCategory(cleaned, fallbackType),
     date: today,
     time: nowTime,
     payment_method: /pix/i.test(cleaned)
@@ -518,6 +549,8 @@ export async function analyzeVoiceTranscript(transcript) {
   };
 
   if (!workerReady) return safetyItem;
+
+  let resultItem = { ...safetyItem };
 
   try {
     const reply = await callWorker(
@@ -554,10 +587,10 @@ Responda SOMENTE o JSON.`,
       const category =
         allowedCats.find((c) => c.toLowerCase() === rawCat) ||
         allowedCats.find((c) => rawCat.includes(c.toLowerCase())) ||
-        safetyItem.category;
+        'Outros';
       const amount = parseBRNumber(obj.amount) || safetyItem.amount;
 
-      return {
+      resultItem = {
         type,
         title: String(obj.title || '').trim().slice(0, 60) || safetyItem.title,
         amount: amount > 0 ? Number(amount.toFixed(2)) : 0,
@@ -575,7 +608,12 @@ Responda SOMENTE o JSON.`,
     console.warn('[AI Voice] Fallback:', err);
   }
 
-  return safetyItem;
+  // Dedicated LLM category check whenever the JSON step returned "Outros"
+  if (!resultItem.category || resultItem.category === 'Outros') {
+    resultItem.category = await classifyVoiceCategory(cleaned, resultItem.type);
+  }
+
+  return resultItem;
 }
 
 /**
