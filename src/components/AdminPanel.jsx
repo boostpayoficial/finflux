@@ -504,6 +504,7 @@ export default function AdminPanel({ onStartTour }) {
                     onChange={(e) => setCreateForm({ ...createForm, subscription_period: e.target.value })}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-emerald-500"
                   >
+                    <option value="trial_1d">Teste (1 dia)</option>
                     <option value="monthly">Mensal</option>
                     <option value="quarterly">Trimestral</option>
                     <option value="annual">Anual</option>
@@ -621,6 +622,7 @@ export default function AdminPanel({ onStartTour }) {
                     onChange={(e) => setForm({ ...form, subscription_period: e.target.value })}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-emerald-500"
                   >
+                    <option value="trial_1d">Teste (1 dia)</option>
                     <option value="monthly">Mensal</option>
                     <option value="quarterly">Trimestral</option>
                     <option value="annual">Anual</option>

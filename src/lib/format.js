@@ -124,6 +124,7 @@ export function getPaymentLabel(method) {
 
 export function getPeriodLabel(period) {
   switch (period) {
+    case 'trial_1d': return 'Teste (1 dia)';
     case 'monthly': return 'Mensal';
     case 'quarterly': return 'Trimestral';
     case 'annual': return 'Anual';

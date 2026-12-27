@@ -1,4 +1,9 @@
 const PERIOD_MAP = {
+  trial_1d: 'trial_1d',
+  trial: 'trial_1d',
+  teste: 'trial_1d',
+  teste_1d: 'trial_1d',
+  '1d': 'trial_1d',
   monthly: 'monthly',
   mensal: 'monthly',
   month: 'monthly',
@@ -21,6 +26,7 @@ const PERIOD_MONTHS = {
 };
 
 export const PERIOD_LABELS = {
+  trial_1d: 'Teste (1 dia)',
   monthly: 'Mensal',
   quarterly: 'Trimestral',
   annual: 'Anual',
@@ -73,7 +79,7 @@ export function formatSqlDateTime(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-export function calculateSubscriptionDates(period, startDateInput = null) {
+export function calculateSubscriptionDates(period, startDateInput = null, durationDays = null) {
   const normalized = normalizePeriod(period);
   const startDate = parseDateString(startDateInput) || new Date();
   const startStr = formatSqlDateTime(startDate);
@@ -83,6 +89,16 @@ export function calculateSubscriptionDates(period, startDateInput = null) {
       period: 'lifetime',
       start: startStr,
       end: null,
+    };
+  }
+
+  if (normalized === 'trial_1d') {
+    const days = Math.max(1, Number(durationDays) || 1);
+    const endDate = new Date(startDate.getTime() + days * 24 * 60 * 60 * 1000);
+    return {
+      period: 'trial_1d',
+      start: startStr,
+      end: formatSqlDateTime(endDate),
     };
   }
 

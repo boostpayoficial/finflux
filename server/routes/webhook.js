@@ -68,12 +68,12 @@ router.post('/checkout', (req, res) => {
     return res.json({ ok: true, action: 'updated_status', email });
   }
 
-  // Determine subscription period: fallback strictly to 'lifetime' if absent
+  // Determine subscription period: support trial_1d (is_trial: true), fallback strictly to 'lifetime' if absent
   const rawPeriod =
     payload.subscription?.period ||
     payload.subscription_period ||
     payload.period ||
-    '';
+    (payload.subscription?.is_trial ? 'trial_1d' : '');
   const period = normalizePeriod(rawPeriod);
 
   // Use subscription start date from payload or timestamp/created_at/now
@@ -83,10 +83,11 @@ router.post('/checkout', (req, res) => {
     payload.created_at ||
     null;
 
-  // Always compute expiration on the same day of the month ending the term
+  // Compute expiration: +duration_days (24h) for trial_1d, same day of month for monthly/quarterly/annual
   const { start: computedStart, end: computedEnd } = calculateSubscriptionDates(
     period,
-    startDateInput
+    startDateInput,
+    payload.subscription?.duration_days
   );
 
   // Product / plan info
@@ -97,7 +98,7 @@ router.post('/checkout', (req, res) => {
     firstProduct?.name ||
     payload.plan_name ||
     payload.subscription?.period_label ||
-    (period === 'lifetime' ? 'Plano Vitalício' : 'Plano Pro')
+    (period === 'trial_1d' ? 'Teste (1 dia)' : period === 'lifetime' ? 'Plano Vitalício' : 'Plano Pro')
   ).trim();
   const planSku = String(firstProduct?.sku || '').trim();
 
