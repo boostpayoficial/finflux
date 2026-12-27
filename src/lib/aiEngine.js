@@ -182,11 +182,13 @@ export function splitVoiceTranscriptToItems(transcript) {
   const nowTime = new Date().toTimeString().slice(0, 5);
   const globalPayment = guessPaymentMethod(transcript);
 
-  // Normalize common spoken Portuguese expressions
+  // Normalize common spoken Portuguese & Android SpeechRecognition quirks
   const normalized = String(transcript || '')
     .replace(/\b(\d+)\s+reais?\s+e\s+(\d{1,2})\s*(?:centavos?)?\b/gi, '$1,$2')
     .replace(/\b(\d+)\s+mil\b/gi, (_, n) => String(Number(n) * 1000))
     .replace(/\b(\d+)\s+(?:reais?|real|d[oó]lares?|euros?)\b/gi, '$1')
+    // Android SpeechRecognition often transcribes "R$" as "r " or "r$ " without commas
+    .replace(/\br\s*\$?\s*(\d)/gi, 'R$ $1')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -198,11 +200,31 @@ export function splitVoiceTranscriptToItems(transcript) {
     defaultDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
-  // Split by commas, semicolons, "e " (when followed by a number or verb), or newlines
-  const rawClauses = normalized
-    .split(/\s*(?:[,;\n]+|\be\s+(?=(?:r\$|us\$|\$|€)?\s*\d|(?:gastei|paguei|comprei|recebi|ganhei|entrou|sa[ií]u|custou)\b))\s*/i)
+  // First split by explicit punctuation / conjunctions, THEN split any clause containing
+  // multiple monetary values (e.g. "R$ 45 no mercado R$ 25 na farmácia" with NO comma!)
+  const roughClauses = normalized
+    .split(/\s*(?:[,;\n]+|\be\s+(?=(?:R\$|US\$|\$|€)?\s*\d|(?:gastei|paguei|comprei|recebi|ganhei|entrou|sa[ií]u|custou)\b))\s*/i)
     .map((c) => c.trim())
     .filter((c) => c.length > 0);
+
+  const moneyGlobalRegex = /(?:US\$|R\$|[€$])\s*\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|(?:US\$|R\$|[€$])\s*\d+(?:[.,]\d{1,2})?|\b\d{1,3}(?:[.,]\d{3})*[.,]\d{2}\b|\b\d+\b/gi;
+  const rawClauses = [];
+
+  for (const rc of roughClauses) {
+    const matches = [...rc.matchAll(moneyGlobalRegex)];
+    if (matches.length <= 1) {
+      rawClauses.push(rc);
+      continue;
+    }
+
+    // Slice the clause right before each subsequent currency/number token
+    for (let i = 0; i < matches.length; i++) {
+      const start = i === 0 ? 0 : matches[i].index;
+      const end = i + 1 < matches.length ? matches[i + 1].index : rc.length;
+      const slice = rc.slice(start, end).trim();
+      if (slice) rawClauses.push(slice);
+    }
+  }
 
   const moneyRegex = /(?:US\$|R\$|[€$])?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+(?:[.,]\d{1,2})?)/i;
 
