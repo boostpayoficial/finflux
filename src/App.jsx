@@ -8,6 +8,8 @@ import { getCurrentMonthKey } from './lib/format.js';
 import LoginScreen from './components/LoginScreen.jsx';
 import PWAInstallGate from './components/PWAInstallGate.jsx';
 import AIStatusBanner from './components/AIStatusBanner.jsx';
+import NotificationBanner from './components/NotificationBanner.jsx';
+import { startPeriodicReminders } from './lib/notifications.js';
 import MobileNavBar from './components/MobileNavBar.jsx';
 import DashboardView from './components/DashboardView.jsx';
 import TransactionsView from './components/TransactionsView.jsx';
@@ -47,6 +49,12 @@ function AuthenticatedApp() {
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard, refreshKey]);
+
+  // Start periodic daily reminders (3x/day) for non-lifetime subscribers
+  useEffect(() => {
+    const cleanup = startPeriodicReminders(user);
+    return cleanup;
+  }, [user]);
 
   const triggerRefresh = () => {
     setRefreshKey((k) => k + 1);
@@ -107,6 +115,9 @@ function AuthenticatedApp() {
 
         {/* Auto-download AI model progress banner */}
         <AIStatusBanner />
+
+        {/* Notification permission banner (non-lifetime subscribers only) */}
+        <NotificationBanner user={user} />
 
         {/* Main Content */}
         <main className="flex-1">

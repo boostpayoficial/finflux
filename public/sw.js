@@ -72,3 +72,30 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
+// Notification click handler: focuses existing window or opens app root
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) return client.focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow('/');
+    })
+  );
+});
+
+// Allow client app to display rich PWA notifications through the Service Worker
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SHOW_REMINDER' && event.data?.payload) {
+    const { title, body, tag } = event.data.payload;
+    self.registration.showNotification(title, {
+      body,
+      tag: tag || 'finflux-reminder',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      renotify: true,
+    }).catch(() => {});
+  }
+});
