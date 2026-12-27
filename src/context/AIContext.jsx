@@ -17,15 +17,36 @@ export function AIProvider({ children, enabled = true }) {
   const startedRef = useRef(false);
 
   const startInit = useCallback(() => {
+    // Ask mobile browsers (Android Chrome / iOS Safari PWA) to keep Cache API storage permanently
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      navigator.storage.persist().catch(() => {});
+    }
+
+    const alreadyCached = (() => {
+      try {
+        return localStorage.getItem('finflux_ai_ready_v1') === '1';
+      } catch {
+        return false;
+      }
+    })();
+
     setState((prev) => ({
       ...prev,
-      status: 'downloading',
+      status: alreadyCached ? 'loading' : 'downloading',
       error: null,
-      stage: 'Preparando seu assistente...',
-      progress: prev.progress > 0 ? prev.progress : 2,
+      stage: alreadyCached ? 'Abrindo assistente...' : 'Preparando seu assistente...',
+      progress: alreadyCached ? 60 : (prev.progress > 0 ? prev.progress : 2),
     }));
 
     initLocalLLM((update) => {
+      if (update?.status === 'ready') {
+        try {
+          localStorage.setItem('finflux_ai_ready_v1', '1');
+        } catch {}
+        if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+          navigator.storage.persist().catch(() => {});
+        }
+      }
       setState((prev) => ({
         ...prev,
         status: update.status || prev.status,
@@ -36,7 +57,7 @@ export function AIProvider({ children, enabled = true }) {
         error: update.error || null,
       }));
     }).catch((err) => {
-      console.error('[AIProvider] Erro ao inicializar modelo local:', err);
+      console.error('[AIProvider] Erro ao inicializar assistente:', err);
     });
   }, []);
 
