@@ -3,6 +3,7 @@ import { Sparkles, Loader2, Calendar, Trash2, Lock } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { generateFinancialSummary } from '../lib/aiEngine.js';
 import { useAI } from '../context/AIContext.jsx';
+import { useConfirm } from '../context/ConfirmContext.jsx';
 import { formatShortDate, getTodayStr } from '../lib/format.js';
 
 function getPresetRange(preset) {
@@ -78,6 +79,7 @@ function renderMarkdownLite(text) {
 
 export default function SummaryView() {
   const { isReady, progress } = useAI();
+  const confirm = useConfirm();
   const [preset, setPreset] = useState('month');
   const [startDate, setStartDate] = useState(getPresetRange('month').start);
   const [endDate, setEndDate] = useState(getTodayStr());
@@ -144,6 +146,14 @@ export default function SummaryView() {
   };
 
   const handleDelete = async (id) => {
+    const ok = await confirm({
+      title: 'Excluir resumo',
+      message: 'Deseja excluir este resumo financeiro? Esta ação não pode ser desfeita.',
+      confirmText: 'Excluir',
+      cancelText: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/api/summaries/${id}`, { method: 'DELETE' });
       setHistory((prev) => prev.filter((s) => s.id !== id));

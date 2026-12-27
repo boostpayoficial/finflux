@@ -9,6 +9,7 @@ import {
   getTodayStr,
 } from '../lib/format.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useConfirm } from '../context/ConfirmContext.jsx';
 import CurrencyInput from './CurrencyInput.jsx';
 
 export default function ManualEntryModal({
@@ -19,6 +20,7 @@ export default function ManualEntryModal({
   onSaved,
 }) {
   const { user } = useAuth();
+  const confirm = useConfirm();
   const currency = user?.currency || 'BRL';
   const currencyMeta = getCurrencyMeta(currency);
 
@@ -112,7 +114,14 @@ export default function ManualEntryModal({
 
   const handleDelete = async () => {
     if (!editingTransaction) return;
-    if (!window.confirm('Deseja realmente excluir este lançamento?')) return;
+    const ok = await confirm({
+      title: 'Excluir lançamento',
+      message: `Deseja excluir permanentemente "${editingTransaction.title}"? Esta ação não pode ser desfeita.`,
+      confirmText: 'Excluir',
+      cancelText: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!ok) return;
     setSaving(true);
     try {
       await apiRequest(`/api/transactions/${editingTransaction.id}`, {

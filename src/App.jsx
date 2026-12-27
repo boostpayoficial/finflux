@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Sparkles, User as UserIcon, Loader2 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { AIProvider } from './context/AIContext.jsx';
+import { ConfirmProvider } from './context/ConfirmContext.jsx';
 import { apiRequest } from './lib/api.js';
 import { getCurrentMonthKey } from './lib/format.js';
 import LoginScreen from './components/LoginScreen.jsx';
@@ -214,8 +215,10 @@ function AppGate() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AppGate />
-    </AuthProvider>
+    <ConfirmProvider>
+      <AuthProvider>
+        <AppGate />
+      </AuthProvider>
+    </ConfirmProvider>
   );
 }

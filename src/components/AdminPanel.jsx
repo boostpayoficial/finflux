@@ -12,9 +12,11 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
+import { useConfirm } from '../context/ConfirmContext.jsx';
 import { formatShortDate, getPeriodLabel, getStatusLabel } from '../lib/format.js';
 
 export default function AdminPanel() {
+  const confirm = useConfirm();
   const [tab, setTab] = useState('users'); // 'users' | 'webhooks'
   const [users, setUsers] = useState([]);
   const [stats, setStats] = useState({ totalUsers: 0, activeUsers: 0, lifetimeUsers: 0, pendingPasswordUsers: 0 });
@@ -72,6 +74,16 @@ export default function AdminPanel() {
   const handleSaveUser = async (e) => {
     e.preventDefault();
     if (!editing) return;
+    if (form.reset_password) {
+      const ok = await confirm({
+        title: 'Resetar senha do usuário',
+        message: `A senha atual de ${editing.email} será removida e ele precisará criar uma nova no próximo acesso. Continuar?`,
+        confirmText: 'Resetar senha',
+        cancelText: 'Cancelar',
+        variant: 'warning',
+      });
+      if (!ok) return;
+    }
     setSaving(true);
     setError('');
     try {
@@ -101,7 +113,14 @@ export default function AdminPanel() {
   };
 
   const handleDeleteUser = async (u) => {
-    if (!window.confirm(`Excluir permanentemente a conta ${u.email} e todos os seus dados financeiros?`)) return;
+    const ok = await confirm({
+      title: 'Excluir conta de usuário',
+      message: `Excluir permanentemente a conta ${u.email} e todos os seus dados financeiros? Esta ação não pode ser desfeita.`,
+      confirmText: 'Excluir conta',
+      cancelText: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/api/admin/users/${u.id}`, { method: 'DELETE' });
       showToast('Usuário excluído.');
