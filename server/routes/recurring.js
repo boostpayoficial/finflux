@@ -10,6 +10,11 @@ function currentMonthKey() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function normalizeMonthKey(value) {
+  const str = String(value || '').trim();
+  return /^\d{4}-\d{2}$/.test(str) ? str : '';
+}
+
 function todayStr() {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -36,7 +41,14 @@ router.get('/', (req, res) => {
   let totalPending = 0;
   let overdueCount = 0;
 
-  const bills = rows.map((row) => {
+  const bills = [];
+  for (const row of rows) {
+    // Skip bills whose first billing month hasn't started yet in the requested month
+    const startMonth = normalizeMonthKey(row.start_month);
+    if (startMonth && monthParam < startMonth) {
+      continue;
+    }
+
     const isPaid = row.last_paid_month === monthParam;
     const isOverdue =
       Boolean(row.active) &&
@@ -51,14 +63,15 @@ router.get('/', (req, res) => {
       if (isOverdue) overdueCount += 1;
     }
 
-    return {
+    bills.push({
       ...row,
+      start_month: startMonth,
       active: Boolean(row.active),
       isPaid,
       isOverdue,
       status: !row.active ? 'paused' : isPaid ? 'paid' : isOverdue ? 'overdue' : 'pending',
-    };
-  });
+    });
+  }
 
   return res.json({
     month: monthParam,
@@ -82,6 +95,7 @@ router.post('/', (req, res) => {
   const dueDay = Math.min(31, Math.max(1, Number.parseInt(req.body?.due_day, 10) || 1));
   const paymentMethod = String(req.body?.payment_method || 'pix').trim();
   const notes = String(req.body?.notes || '').trim();
+  const startMonth = normalizeMonthKey(req.body?.start_month) || currentMonthKey();
 
   if (!title) {
     return res.status(400).json({ error: 'Informe o nome da conta fixa.' });
@@ -91,9 +105,9 @@ router.post('/', (req, res) => {
   }
 
   const info = db.prepare(`
-    INSERT INTO recurring_bills (user_id, title, amount, category, due_day, payment_method, notes)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(userId, title, Number(amount.toFixed(2)), category, dueDay, paymentMethod, notes);
+    INSERT INTO recurring_bills (user_id, title, amount, category, due_day, payment_method, notes, start_month)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(userId, title, Number(amount.toFixed(2)), category, dueDay, paymentMethod, notes, startMonth);
 
   const created = db.prepare('SELECT * FROM recurring_bills WHERE id = ? AND user_id = ?').get(info.lastInsertRowid, userId);
   return res.status(201).json({ ok: true, bill: created });
@@ -121,13 +135,16 @@ router.put('/:id', (req, res) => {
   const active = req.body?.active !== undefined ? (req.body.active ? 1 : 0) : existing.active;
   const notes = req.body?.notes !== undefined ? String(req.body.notes).trim() : existing.notes;
   const lastPaidMonth = req.body?.last_paid_month !== undefined ? String(req.body.last_paid_month) : existing.last_paid_month;
+  const startMonth = req.body?.start_month !== undefined
+    ? (normalizeMonthKey(req.body.start_month) || '')
+    : (existing.start_month || '');
 
   db.prepare(`
     UPDATE recurring_bills
     SET title = ?, amount = ?, category = ?, due_day = ?, payment_method = ?,
-        active = ?, notes = ?, last_paid_month = ?, updated_at = datetime('now')
+        active = ?, notes = ?, start_month = ?, last_paid_month = ?, updated_at = datetime('now')
     WHERE id = ? AND user_id = ?
-  `).run(title, Number(amount.toFixed(2)), category, dueDay, paymentMethod, active, notes, lastPaidMonth, billId, userId);
+  `).run(title, Number(amount.toFixed(2)), category, dueDay, paymentMethod, active, notes, startMonth, lastPaidMonth, billId, userId);
 
   const updated = db.prepare('SELECT * FROM recurring_bills WHERE id = ? AND user_id = ?').get(billId, userId);
   return res.json({ ok: true, bill: updated });
@@ -145,6 +162,11 @@ router.post('/:id/pay', (req, res) => {
   const month = /^\d{4}-\d{2}$/.test(String(req.body?.month || ''))
     ? String(req.body.month)
     : currentMonthKey();
+
+  const startMonth = normalizeMonthKey(existing.start_month);
+  if (startMonth && month < startMonth) {
+    return res.status(400).json({ error: `Esta conta fixa inicia apenas em ${startMonth}.` });
+  }
 
   const createTx = req.body?.createTransaction !== false;
   let transaction = null;

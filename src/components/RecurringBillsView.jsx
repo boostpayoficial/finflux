@@ -18,9 +18,12 @@ import {
   EXPENSE_CATEGORIES,
   PAYMENT_METHODS,
   formatBRL,
+  formatMonthLabel,
   getCategoryMeta,
   getCurrencyMeta,
+  getCurrentMonthKey,
   getPaymentLabel,
+  shiftMonth,
 } from '../lib/format.js';
 import CurrencyInput from './CurrencyInput.jsx';
 
@@ -40,6 +43,7 @@ export default function RecurringBillsView({ month, refreshKey, onBillPaid }) {
     amount: 0,
     category: 'Contas',
     due_day: 10,
+    start_month: month || getCurrentMonthKey(),
     payment_method: 'pix',
     notes: '',
     active: true,
@@ -47,6 +51,7 @@ export default function RecurringBillsView({ month, refreshKey, onBillPaid }) {
   const [saving, setSaving] = useState(false);
   const [payingId, setPayingId] = useState(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const loadBills = useCallback(async () => {
     setLoading(true);
@@ -73,6 +78,7 @@ export default function RecurringBillsView({ month, refreshKey, onBillPaid }) {
       amount: 0,
       category: 'Contas',
       due_day: 10,
+      start_month: month || getCurrentMonthKey(),
       payment_method: 'pix',
       notes: '',
       active: true,
@@ -88,6 +94,7 @@ export default function RecurringBillsView({ month, refreshKey, onBillPaid }) {
       amount: Number(bill.amount) || 0,
       category: bill.category || 'Contas',
       due_day: Number(bill.due_day) || 10,
+      start_month: bill.start_month || month || getCurrentMonthKey(),
       payment_method: bill.payment_method || 'pix',
       notes: bill.notes || '',
       active: Boolean(bill.active),
@@ -109,11 +116,16 @@ export default function RecurringBillsView({ month, refreshKey, onBillPaid }) {
 
     setSaving(true);
     try {
+      const startMonth = /^\d{4}-\d{2}$/.test(String(form.start_month || ''))
+        ? String(form.start_month)
+        : (month || getCurrentMonthKey());
+
       const payload = {
         ...form,
         title: form.title.trim(),
         amount: Number(form.amount),
         due_day: Math.min(31, Math.max(1, Number(form.due_day) || 1)),
+        start_month: startMonth,
       };
 
       if (editing) {
@@ -128,6 +140,12 @@ export default function RecurringBillsView({ month, refreshKey, onBillPaid }) {
         });
       }
       setModalOpen(false);
+      if (startMonth > month) {
+        setNotice(`Conta agendada para iniciar em ${formatMonthLabel(startMonth)}.`);
+        setTimeout(() => setNotice(''), 5000);
+      } else {
+        setNotice('');
+      }
       loadBills();
     } catch (err) {
       setError(err.message || 'Erro ao salvar conta fixa.');
@@ -232,6 +250,13 @@ export default function RecurringBillsView({ month, refreshKey, onBillPaid }) {
         </div>
       </div>
 
+      {notice && (
+        <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 px-3.5 py-2.5 text-xs text-emerald-300 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{notice}</span>
+        </div>
+      )}
+
       {summary.overdueCount > 0 && (
         <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-300 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
@@ -296,6 +321,7 @@ export default function RecurringBillsView({ month, refreshKey, onBillPaid }) {
                       <p className="text-sm font-semibold text-white truncate">{bill.title}</p>
                       <p className="text-[11px] text-slate-400">
                         Vence dia <strong className="text-slate-200">{bill.due_day}</strong> · {getPaymentLabel(bill.payment_method)}
+                        {bill.start_month ? ` · Desde ${formatMonthLabel(bill.start_month)}` : ''}
                       </p>
                     </div>
                   </div>
@@ -415,6 +441,41 @@ export default function RecurringBillsView({ month, refreshKey, onBillPaid }) {
                     className="w-full bg-slate-950 border border-slate-700/80 focus:border-emerald-500 rounded-2xl px-3.5 py-3 text-sm font-bold text-white tabular-nums outline-none"
                   />
                 </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs text-slate-400">Mês da primeira fatura</label>
+                  <div className="flex items-center gap-1.5">
+                    {[
+                      { label: 'Mês atual', val: getCurrentMonthKey() },
+                      { label: 'Próximo mês', val: shiftMonth(getCurrentMonthKey(), 1) },
+                    ].map((opt) => (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => setForm({ ...form, start_month: opt.val })}
+                        className={`rounded-lg px-2 py-0.5 text-[10px] font-semibold transition ${
+                          form.start_month === opt.val
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                            : 'bg-slate-800/80 text-slate-400 hover:text-slate-200 border border-slate-700/70'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  type="month"
+                  required
+                  value={form.start_month}
+                  onChange={(e) => setForm({ ...form, start_month: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-700/80 focus:border-emerald-500 rounded-2xl px-3.5 py-3 text-xs font-semibold text-white outline-none [color-scheme:dark]"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  A cobrança passa a aparecer e ser contabilizada a partir deste mês.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

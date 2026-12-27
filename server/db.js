@@ -106,6 +106,7 @@ export function initDatabase() {
       due_day INTEGER NOT NULL CHECK(due_day >= 1 AND due_day <= 31),
       payment_method TEXT NOT NULL DEFAULT 'pix',
       active INTEGER NOT NULL DEFAULT 1,
+      start_month TEXT NOT NULL DEFAULT '',
       last_paid_month TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -161,6 +162,13 @@ export function initDatabase() {
   // Safe migration for onboarding tour status
   try {
     db.exec('ALTER TABLE users ADD COLUMN has_seen_onboarding INTEGER NOT NULL DEFAULT 0;');
+  } catch {
+    // Column already exists
+  }
+
+  // Safe migration for recurring bill start_month
+  try {
+    db.exec("ALTER TABLE recurring_bills ADD COLUMN start_month TEXT NOT NULL DEFAULT '';");
   } catch {
     // Column already exists
   }
