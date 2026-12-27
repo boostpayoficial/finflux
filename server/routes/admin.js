@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { db } from '../db.js';
-import { destroyAllUserSessions, requireAdmin } from '../auth.js';
+import { destroyAllUserSessions, hashPassword, requireAdmin } from '../auth.js';
 import {
   calculateSubscriptionDates,
   normalizePeriod,
@@ -44,6 +44,62 @@ router.get('/users', (_req, res) => {
   };
 
   return res.json({ users, stats });
+});
+
+// Create new user (admin only). Password is optional — if empty, user defines it on first access.
+router.post('/users', (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  const email = sanitizeEmail(req.body?.email);
+  const phone = String(req.body?.phone || '').trim();
+  const planName = String(req.body?.plan_name || 'Plano Pro').trim();
+  const role = req.body?.role === 'admin' ? 'admin' : 'user';
+  const status = ['active', 'expired', 'cancelled'].includes(req.body?.subscription_status)
+    ? req.body.subscription_status
+    : 'active';
+  const period = normalizePeriod(req.body?.subscription_period || 'lifetime');
+  const rawPassword = String(req.body?.password || '');
+
+  if (!email || !email.includes('@')) {
+    return res.status(400).json({ error: 'Digite um e-mail válido.' });
+  }
+  if (rawPassword && rawPassword.length < 6) {
+    return res.status(400).json({ error: 'A senha inicial deve ter pelo menos 6 caracteres.' });
+  }
+
+  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+  if (existing) {
+    return res.status(409).json({ error: 'Já existe um usuário cadastrado com este e-mail.' });
+  }
+
+  const { start, end } = calculateSubscriptionDates(period, req.body?.subscription_start || null);
+  const passwordHash = rawPassword ? hashPassword(rawPassword) : null;
+
+  const info = db.prepare(`
+    INSERT INTO users (
+      name, email, phone, password_hash, role, plan_name,
+      subscription_period, subscription_status, subscription_start, subscription_end
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    name || email.split('@')[0],
+    email,
+    phone,
+    passwordHash,
+    role,
+    planName,
+    period,
+    status,
+    start,
+    end
+  );
+
+  const created = db.prepare(`
+    SELECT id, name, email, phone, role, plan_name, subscription_period,
+           subscription_status, subscription_start, subscription_end, created_at,
+           CASE WHEN password_hash IS NOT NULL THEN 1 ELSE 0 END AS has_password
+    FROM users WHERE id = ?
+  `).get(info.lastInsertRowid);
+
+  return res.status(201).json({ ok: true, user: created });
 });
 
 // Edit user (name, email, phone, plan, period, expiration, status, reset password)
