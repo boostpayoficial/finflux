@@ -7,6 +7,7 @@ import { initDatabase } from './db.js';
 import authRoutes from './routes/auth.js';
 import webhookRoutes from './routes/webhook.js';
 import transactionRoutes from './routes/transactions.js';
+import recurringRoutes from './routes/recurring.js';
 import summaryRoutes from './routes/summaries.js';
 import adminRoutes from './routes/admin.js';
 
@@ -45,6 +46,7 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/webhook', webhookRoutes);
 app.use('/api', transactionRoutes);
+app.use('/api/recurring', recurringRoutes);
 app.use('/api/summaries', summaryRoutes);
 app.use('/api/admin', adminRoutes);
 

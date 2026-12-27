@@ -139,6 +139,8 @@ function AuthenticatedApp() {
               month={month}
               onChangeMonth={setMonth}
               dashboardData={dashboardData}
+              refreshKey={refreshKey}
+              onBillPaid={triggerRefresh}
               onOpenManual={openManual}
               onEditTransaction={openEditTx}
             />

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -6,6 +6,7 @@ import {
   TrendingUp,
   TrendingDown,
   Wallet,
+  Repeat,
 } from 'lucide-react';
 import {
   formatBRL,
@@ -14,14 +15,18 @@ import {
   getCategoryMeta,
   shiftMonth,
 } from '../lib/format.js';
+import RecurringBillsView from './RecurringBillsView.jsx';
 
 export default function IncomeView({
   month,
   onChangeMonth,
   dashboardData,
+  refreshKey,
+  onBillPaid,
   onOpenManual,
   onEditTransaction,
 }) {
+  const [subTab, setSubTab] = useState('incomes'); // 'incomes' | 'recurring'
   const summary = dashboardData?.summary || {
     monthlyIncome: 0,
     monthlyExpense: 0,
@@ -34,17 +39,45 @@ export default function IncomeView({
     <div className="space-y-4 px-4 pt-3 pb-nav max-w-lg mx-auto animate-fade-in-up">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-bold text-white">Rendimentos do Mês</h2>
+          <h2 className="text-lg font-bold text-white">Rendas e Contas Fixas</h2>
           <p className="text-xs text-slate-400">
-            Salário, lucro, pró-labore, empréstimos e extras
+            Rendimentos mensais e custos fixos recorrentes
           </p>
         </div>
+        {subTab === 'incomes' && (
+          <button
+            onClick={() => onOpenManual('income')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-3 py-2 text-xs transition active:scale-95"
+          >
+            <Plus className="w-4 h-4" />
+            Renda
+          </button>
+        )}
+      </div>
+
+      {/* Mode Switcher */}
+      <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-900 border border-slate-800">
         <button
-          onClick={() => onOpenManual('income')}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-3 py-2 text-xs transition active:scale-95"
+          onClick={() => setSubTab('incomes')}
+          className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold transition ${
+            subTab === 'incomes'
+              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
         >
-          <Plus className="w-4 h-4" />
-          Renda
+          <TrendingUp className="w-3.5 h-3.5" />
+          Rendimentos
+        </button>
+        <button
+          onClick={() => setSubTab('recurring')}
+          className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold transition ${
+            subTab === 'recurring'
+              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Repeat className="w-3.5 h-3.5" />
+          Contas Fixas
         </button>
       </div>
 
@@ -64,6 +97,11 @@ export default function IncomeView({
           <ChevronRight className="w-4 h-4" />
         </button>
       </div>
+
+      {subTab === 'recurring' ? (
+        <RecurringBillsView month={month} refreshKey={refreshKey} onBillPaid={onBillPaid} />
+      ) : (
+        <>
 
       {/* Deduction Summary Card */}
       <div className="glass-card rounded-3xl p-5 space-y-4">
@@ -189,6 +227,8 @@ export default function IncomeView({
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

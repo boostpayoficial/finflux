@@ -96,6 +96,25 @@ export function initDatabase() {
       message TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS recurring_bills (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      amount REAL NOT NULL CHECK(amount >= 0),
+      category TEXT NOT NULL DEFAULT 'Contas',
+      due_day INTEGER NOT NULL CHECK(due_day >= 1 AND due_day <= 31),
+      payment_method TEXT NOT NULL DEFAULT 'pix',
+      active INTEGER NOT NULL DEFAULT 1,
+      last_paid_month TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_recurring_user_due
+      ON recurring_bills(user_id, due_day ASC);
   `);
 
   // Safe migration for existing SQLite databases created before currency column
