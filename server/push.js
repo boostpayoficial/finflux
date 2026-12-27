@@ -157,19 +157,21 @@ async function runScheduledPushCycle() {
   if (getConfigValue('last_push_slot') === slotKey) return;
   setConfigValue('last_push_slot', slotKey);
 
-  // Target every subscribed user who is NOT admin and NOT lifetime
+  // Target every subscribed user (including lifetime!) except admin
   const rows = db.prepare(`
     SELECT ps.*, u.role, u.subscription_period, u.subscription_status, u.subscription_end
     FROM push_subscriptions ps
     INNER JOIN users u ON u.id = ps.user_id
-    WHERE u.role != 'admin' AND u.subscription_period != 'lifetime'
+    WHERE u.role != 'admin'
   `).all();
 
   if (!rows.length) return;
 
   let sent = 0;
   for (const row of rows) {
-    const expired = row.subscription_status !== 'active' || isSubscriptionExpired(row);
+    const expired =
+      row.subscription_period !== 'lifetime' &&
+      (row.subscription_status !== 'active' || isSubscriptionExpired(row));
     const tpl = expired ? winbackTpl : activeTpl;
     const res = await sendPushToSubscription(row, {
       title: tpl.title,

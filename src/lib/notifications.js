@@ -55,6 +55,12 @@ export const WINBACK_REMINDERS = [
   },
 ];
 
+/**
+ * Periodic daily reminders (3x/day indefinitely):
+ * - Active users (including lifetime): informative reminders (record expenses/income).
+ * - Expired / cancelled non-lifetime users (even after logout): win-back renewal reminders.
+ * - Admin accounts: exempt.
+ */
 export function syncReminderPlanState(user, isExpiredError = false) {
   try {
     if (isExpiredError) {
@@ -64,9 +70,13 @@ export function syncReminderPlanState(user, isExpiredError = false) {
     if (!user) {
       return localStorage.getItem(PLAN_STATE_KEY) || '';
     }
-    if (user.role === 'admin' || user.subscription_period === 'lifetime') {
+    if (user.role === 'admin') {
       localStorage.setItem(PLAN_STATE_KEY, 'exempt');
       return 'exempt';
+    }
+    if (user.subscription_period === 'lifetime') {
+      localStorage.setItem(PLAN_STATE_KEY, 'active');
+      return 'active';
     }
     const next = user.subscription_status === 'active' ? 'active' : 'expired';
     localStorage.setItem(PLAN_STATE_KEY, next);
@@ -86,8 +96,7 @@ export function getSavedPlanState() {
 
 export function isEligibleForReminders(user) {
   if (user) {
-    if (user.role === 'admin') return false;
-    return user.subscription_period !== 'lifetime';
+    return user.role !== 'admin';
   }
   return getSavedPlanState() === 'expired';
 }
