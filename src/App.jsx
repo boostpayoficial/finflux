@@ -50,12 +50,6 @@ function AuthenticatedApp() {
     loadDashboard();
   }, [loadDashboard, refreshKey]);
 
-  // Start periodic daily reminders (3x/day) for non-lifetime subscribers
-  useEffect(() => {
-    const cleanup = startPeriodicReminders(user);
-    return cleanup;
-  }, [user]);
-
   const triggerRefresh = () => {
     setRefreshKey((k) => k + 1);
   };
@@ -197,6 +191,13 @@ function AuthenticatedApp() {
 
 function AppGate() {
   const { user, loading } = useAuth();
+
+  // Run periodic reminders at root level so both active AND expired non-lifetime users receive them
+  useEffect(() => {
+    if (loading) return;
+    const cleanup = startPeriodicReminders(user);
+    return cleanup;
+  }, [user, loading]);
 
   if (loading) {
     return (

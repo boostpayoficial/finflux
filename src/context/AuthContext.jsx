@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { apiRequest, clearUserBrowserState } from '../lib/api.js';
 import { setActiveCurrency } from '../lib/format.js';
+import { syncReminderPlanState } from '../lib/notifications.js';
 
 const AuthContext = createContext(null);
 
@@ -14,10 +15,14 @@ export function AuthProvider({ children }) {
       const data = await apiRequest('/api/auth/me');
       const u = data.user || null;
       setActiveCurrency(u?.currency || 'BRL');
+      syncReminderPlanState(u, false);
       setUser(u);
       setAuthError('');
     } catch (err) {
       setActiveCurrency('BRL');
+      if (err.status === 403) {
+        syncReminderPlanState(null, true);
+      }
       setUser(null);
       if (err.status === 403 && err.message) {
         setAuthError(err.message);

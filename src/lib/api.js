@@ -46,7 +46,7 @@ export function clearUserBrowserState() {
     const keysToRemove = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && !k.startsWith('finflux_ai_')) {
+      if (k && !k.startsWith('finflux_ai_') && !k.startsWith('finflux_notif_')) {
         keysToRemove.push(k);
       }
     }

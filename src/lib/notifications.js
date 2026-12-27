@@ -1,10 +1,13 @@
 /**
- * Periodic daily reminders (3x/day indefinitely) for non-lifetime subscribers.
- * Uses Service Worker `showNotification` for full Android/iOS PWA compatibility.
+ * Periodic daily reminders (3x/day indefinitely) for non-lifetime subscribers:
+ * - Active non-lifetime users: usage reminders (record expenses/income).
+ * - Expired / cancelled non-lifetime users (even after logout): win-back renewal reminders.
+ * - Lifetime & admin users: never receive reminders.
  */
 const LAST_SLOT_KEY = 'finflux_notif_last_slot';
+const PLAN_STATE_KEY = 'finflux_notif_plan_state'; // 'active' | 'expired' | 'exempt'
 
-export const DAILY_REMINDERS = [
+export const ACTIVE_REMINDERS = [
   {
     id: 'morning',
     hour: 9,
@@ -28,10 +31,65 @@ export const DAILY_REMINDERS = [
   },
 ];
 
+export const WINBACK_REMINDERS = [
+  {
+    id: 'morning',
+    hour: 9,
+    minute: 30,
+    title: 'Sentimos sua falta no FinFlux!',
+    body: 'Sua assinatura venceu. Renove para voltar a organizar seus gastos em segundos.',
+  },
+  {
+    id: 'afternoon',
+    hour: 14,
+    minute: 30,
+    title: 'Não perca o controle do seu dinheiro',
+    body: 'Reative seu plano no FinFlux e volte a registrar tudo por áudio.',
+  },
+  {
+    id: 'evening',
+    hour: 20,
+    minute: 30,
+    title: 'Hora de voltar para o FinFlux!',
+    body: 'Renove sua assinatura e acompanhe seus relatórios e metas mensais.',
+  },
+];
+
+export function syncReminderPlanState(user, isExpiredError = false) {
+  try {
+    if (isExpiredError) {
+      localStorage.setItem(PLAN_STATE_KEY, 'expired');
+      return 'expired';
+    }
+    if (!user) {
+      return localStorage.getItem(PLAN_STATE_KEY) || '';
+    }
+    if (user.role === 'admin' || user.subscription_period === 'lifetime') {
+      localStorage.setItem(PLAN_STATE_KEY, 'exempt');
+      return 'exempt';
+    }
+    const next = user.subscription_status === 'active' ? 'active' : 'expired';
+    localStorage.setItem(PLAN_STATE_KEY, next);
+    return next;
+  } catch {
+    return '';
+  }
+}
+
+export function getSavedPlanState() {
+  try {
+    return localStorage.getItem(PLAN_STATE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
 export function isEligibleForReminders(user) {
-  if (!user) return false;
-  if (user.role === 'admin') return false;
-  return user.subscription_period !== 'lifetime';
+  if (user) {
+    if (user.role === 'admin') return false;
+    return user.subscription_period !== 'lifetime';
+  }
+  return getSavedPlanState() === 'expired';
 }
 
 export function isNotificationSupported() {
@@ -82,32 +140,38 @@ function todayDateKey(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-function checkDueSlot() {
+function checkDueSlot(mode) {
   if (!isNotificationSupported() || Notification.permission !== 'granted') return;
+  const list = mode === 'expired' ? WINBACK_REMINDERS : ACTIVE_REMINDERS;
   const now = new Date();
   const dateKey = todayDateKey(now);
   const minutesNow = now.getHours() * 60 + now.getMinutes();
 
-  // Find the latest reminder slot whose scheduled time has passed today
-  const passed = DAILY_REMINDERS.filter((r) => r.hour * 60 + r.minute <= minutesNow);
+  const passed = list.filter((r) => r.hour * 60 + r.minute <= minutesNow);
   if (!passed.length) return;
   const latest = passed[passed.length - 1];
-  const slotKey = `${dateKey}:${latest.id}`;
+  const slotKey = `${dateKey}:${mode}:${latest.id}`;
 
   try {
     if (localStorage.getItem(LAST_SLOT_KEY) === slotKey) return;
     localStorage.setItem(LAST_SLOT_KEY, slotKey);
   } catch {}
 
-  sendNotification(latest.title, latest.body, `finflux-${latest.id}`);
+  sendNotification(latest.title, latest.body, `finflux-${mode}-${latest.id}`);
 }
 
 /**
- * Starts indefinite periodic reminder scheduling (3x/day) for eligible non-lifetime users.
+ * Starts indefinite periodic reminders (3x/day) for active AND expired non-lifetime users.
  * Returns a cleanup function.
  */
 export function startPeriodicReminders(user) {
-  if (!isEligibleForReminders(user) || !isNotificationSupported()) {
+  if (!isNotificationSupported()) return () => {};
+
+  const mode = user
+    ? syncReminderPlanState(user)
+    : getSavedPlanState();
+
+  if (mode !== 'active' && mode !== 'expired') {
     return () => {};
   }
 
@@ -115,11 +179,10 @@ export function startPeriodicReminders(user) {
 
   const tick = () => {
     if (Notification.permission === 'granted') {
-      checkDueSlot();
+      checkDueSlot(mode);
     }
   };
 
-  // Run a check shortly after opening and every 5 minutes while app is active
   const initialTimer = setTimeout(tick, 4000);
   intervalId = setInterval(tick, 5 * 60 * 1000);
 
