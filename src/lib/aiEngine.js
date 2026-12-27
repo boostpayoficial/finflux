@@ -154,6 +154,12 @@ function safeExtractJSON(text) {
   return null;
 }
 
+function toTitleCase(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/(^|\s)(\p{L})/gu, (_, sep, ch) => `${sep}${ch.toUpperCase()}`);
+}
+
 function cleanClauseTitle(rawClause, moneyToken) {
   let s = String(rawClause || '')
     .replace(moneyToken || '', '')
@@ -164,7 +170,7 @@ function cleanClauseTitle(rawClause, moneyToken) {
     .trim();
 
   if (!s || s.length < 2) return '';
-  return s.charAt(0).toUpperCase() + s.slice(1).slice(0, 55);
+  return toTitleCase(s.slice(0, 55));
 }
 
 /**
@@ -382,7 +388,8 @@ Responda SOMENTE o array JSON.`,
           const amount = rawAmount > 0 ? rawAmount : (fb?.amount || 0);
           if (!amount || amount <= 0) return null;
 
-          const title = String(obj.title || '').trim().slice(0, 60) || fb?.title || (type === 'income' ? 'Rendimento' : 'Despesa');
+          const rawTitle = String(obj.title || '').trim().slice(0, 60) || fb?.title || (type === 'income' ? 'Rendimento' : 'Despesa');
+          const title = toTitleCase(rawTitle);
           const category = normalizeCategory(obj.category, type, `${title} ${fb?.title || ''}`);
           const payment_method = normalizePayment(obj.payment_method, cleaned);
 

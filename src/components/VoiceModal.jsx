@@ -287,7 +287,7 @@ export default function VoiceModal({ isOpen, onClose, onSaved }) {
                     ) : (
                       <>
                         <Sparkles className="w-4 h-4" />
-                        Analisar com IA
+                        Registrar Lançamentos
                       </>
                     )}
                   </button>
