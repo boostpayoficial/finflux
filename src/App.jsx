@@ -6,6 +6,7 @@ import { ConfirmProvider } from './context/ConfirmContext.jsx';
 import { apiRequest } from './lib/api.js';
 import { getCurrentMonthKey } from './lib/format.js';
 import LoginScreen from './components/LoginScreen.jsx';
+import PWAInstallGate from './components/PWAInstallGate.jsx';
 import AIStatusBanner from './components/AIStatusBanner.jsx';
 import MobileNavBar from './components/MobileNavBar.jsx';
 import DashboardView from './components/DashboardView.jsx';
@@ -198,7 +199,11 @@ function AppGate() {
   }
 
   if (!user) {
-    return <LoginScreen />;
+    return (
+      <PWAInstallGate>
+        <LoginScreen />
+      </PWAInstallGate>
+    );
   }
 
   // Key by user.id so switching accounts completely unmounts & isolates all React state!
