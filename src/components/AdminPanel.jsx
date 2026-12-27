@@ -11,10 +11,11 @@ import {
   KeyRound,
   RefreshCw,
   UserPlus,
+  Bell,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { useConfirm } from '../context/ConfirmContext.jsx';
-import { formatShortDate, getPeriodLabel, getStatusLabel } from '../lib/format.js';
+import { formatBRL, formatShortDate, getPeriodLabel, getStatusLabel } from '../lib/format.js';
 
 export default function AdminPanel() {
   const confirm = useConfirm();
@@ -156,6 +157,19 @@ export default function AdminPanel() {
     }
   };
 
+  const handleSendPushTest = async () => {
+    try {
+      const res = await apiRequest('/api/admin/push-test', { method: 'POST', body: JSON.stringify({}) });
+      if (res.total === 0) {
+        showToast('Nenhum dispositivo inscrito para push nesta conta admin.');
+      } else {
+        showToast(`Teste enviado (${res.sent}/${res.total} dispositivos).`);
+      }
+    } catch (err) {
+      setError(err.message || 'Falha ao enviar push de teste.');
+    }
+  };
+
   const handleDeleteUser = async (u) => {
     const ok = await confirm({
       title: 'Excluir conta de usuário',
@@ -223,20 +237,37 @@ export default function AdminPanel() {
       {/* KPIs */}
       <div className="grid grid-cols-2 gap-2.5">
         <div className="glass-card rounded-2xl p-3">
-          <span className="text-[10px] text-slate-400">Total de usuários</span>
-          <p className="text-xl font-bold text-white tabular-nums">{stats.totalUsers || 0}</p>
+          <span className="text-[10px] text-slate-400">MRR estimado</span>
+          <p className="text-lg font-bold text-emerald-400 tabular-nums">
+            {formatBRL(stats.estimatedMrr || 0)}
+          </p>
         </div>
         <div className="glass-card rounded-2xl p-3">
-          <span className="text-[10px] text-slate-400">Assinaturas ativas</span>
-          <p className="text-xl font-bold text-emerald-400 tabular-nums">{stats.activeUsers || 0}</p>
+          <span className="text-[10px] text-slate-400">Ativos / Vencidos</span>
+          <p className="text-lg font-bold text-white tabular-nums">
+            {stats.activeUsers || 0}{' '}
+            <span className="text-xs font-medium text-rose-400">/ {stats.expiredUsers || 0}</span>
+          </p>
         </div>
         <div className="glass-card rounded-2xl p-3">
-          <span className="text-[10px] text-slate-400">Vitalícios</span>
-          <p className="text-xl font-bold text-cyan-400 tabular-nums">{stats.lifetimeUsers || 0}</p>
+          <span className="text-[10px] text-slate-400">Total / Vitalícios</span>
+          <p className="text-lg font-bold text-cyan-400 tabular-nums">
+            {stats.totalUsers || 0}{' '}
+            <span className="text-xs font-medium text-slate-400">({stats.lifetimeUsers || 0})</span>
+          </p>
         </div>
-        <div className="glass-card rounded-2xl p-3">
-          <span className="text-[10px] text-slate-400">Aguardando senha</span>
-          <p className="text-xl font-bold text-amber-400 tabular-nums">{stats.pendingPasswordUsers || 0}</p>
+        <div className="glass-card rounded-2xl p-3 flex items-center justify-between gap-2">
+          <div>
+            <span className="text-[10px] text-slate-400">Push inscritos</span>
+            <p className="text-lg font-bold text-amber-300 tabular-nums">{stats.pushSubscribers || 0}</p>
+          </div>
+          <button
+            onClick={handleSendPushTest}
+            className="shrink-0 inline-flex items-center gap-1 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 px-2.5 py-1.5 text-[10px] font-semibold transition"
+          >
+            <Bell className="w-3 h-3" />
+            Testar
+          </button>
         </div>
       </div>
 

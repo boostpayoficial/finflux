@@ -73,15 +73,50 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// Notification click handler: focuses existing window or opens app root
+// Real background Web Push event (works even when app is closed & phone is locked)
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'FinFlux',
+    body: 'Registre seus gastos e entradas por áudio.',
+    tag: 'finflux-push',
+    url: '/',
+  };
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      tag: payload.tag || 'finflux-push',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      renotify: true,
+      data: { url: payload.url || '/' },
+    })
+  );
+});
+
+// Notification click handler: focuses existing window or opens target URL
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const targetUrl = event.notification.data?.url || '/';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
-        if ('focus' in client) return client.focus();
+        if ('focus' in client) {
+          if (targetUrl !== '/' && 'navigate' in client) {
+            client.navigate(targetUrl).catch(() => {});
+          }
+          return client.focus();
+        }
       }
-      if (self.clients.openWindow) return self.clients.openWindow('/');
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
     })
   );
 });

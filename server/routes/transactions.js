@@ -119,6 +119,51 @@ router.get('/dashboard', (req, res) => {
     ? Number((((monthlyIncome - monthlyExpense) / monthlyIncome) * 100).toFixed(1))
     : 0;
 
+  // Month-over-month comparison
+  const [curY, curM] = monthKey.split('-').map(Number);
+  const prevDate = new Date(curY, curM - 2, 1);
+  const prevMonthKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+  const prevLastDay = new Date(prevDate.getFullYear(), prevDate.getMonth() + 1, 0).getDate();
+  const prevRows = db.prepare(`
+    SELECT type, COALESCE(SUM(amount), 0) AS total
+    FROM transactions
+    WHERE user_id = ? AND date >= ? AND date <= ?
+    GROUP BY type
+  `).all(userId, `${prevMonthKey}-01`, `${prevMonthKey}-${String(prevLastDay).padStart(2, '0')}`);
+
+  let prevMonthExpense = 0;
+  let prevMonthIncome = 0;
+  for (const r of prevRows) {
+    if (r.type === 'expense') prevMonthExpense = Number(r.total);
+    if (r.type === 'income') prevMonthIncome = Number(r.total);
+  }
+  const expenseDeltaPercent =
+    prevMonthExpense > 0
+      ? Number((((monthlyExpense - prevMonthExpense) / prevMonthExpense) * 100).toFixed(1))
+      : null;
+
+  // Recording streak (consecutive days ending today or yesterday with >=1 transaction)
+  const activeDates = db.prepare(`
+    SELECT DISTINCT date FROM transactions
+    WHERE user_id = ?
+    ORDER BY date DESC
+    LIMIT 120
+  `).all(userId).map((r) => r.date);
+
+  let streakDays = 0;
+  if (activeDates.length > 0) {
+    const dateSet = new Set(activeDates);
+    const cursor = new Date(`${today}T12:00:00`);
+    const fmtCursor = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (!dateSet.has(fmtCursor(cursor))) {
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    while (dateSet.has(fmtCursor(cursor))) {
+      streakDays += 1;
+      cursor.setDate(cursor.getDate() - 1);
+    }
+  }
+
   return res.json({
     month: monthKey,
     today,
@@ -131,6 +176,10 @@ router.get('/dashboard', (req, res) => {
       spentPercent,
       savingsRate,
       transactionCount: monthTransactions.length,
+      prevMonthExpense: Number(prevMonthExpense.toFixed(2)),
+      prevMonthIncome: Number(prevMonthIncome.toFixed(2)),
+      expenseDeltaPercent,
+      streakDays,
     },
     topCategories,
     incomeCategories,
@@ -138,6 +187,37 @@ router.get('/dashboard', (req, res) => {
     dailySeries: Object.values(dailyMap),
     recentTransactions: monthTransactions.slice(0, 8),
   });
+});
+
+// Export user's transactions as CSV (strictly isolated by req.user.id)
+router.get('/transactions/export/csv', (req, res) => {
+  const userId = req.user.id;
+  const rows = db.prepare(`
+    SELECT date, time, type, title, category, amount, payment_method, notes
+    FROM transactions
+    WHERE user_id = ?
+    ORDER BY date DESC, time DESC, id DESC
+  `).all(userId);
+
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const header = ['Data', 'Hora', 'Tipo', 'Descricao', 'Categoria', 'Valor', 'Pagamento', 'Observacoes'].join(';');
+  const lines = rows.map((r) =>
+    [
+      esc(r.date),
+      esc(r.time),
+      esc(r.type === 'income' ? 'Entrada' : 'Gasto'),
+      esc(r.title),
+      esc(r.category),
+      esc(String(Number(r.amount).toFixed(2)).replace('.', ',')),
+      esc(r.payment_method),
+      esc(r.notes),
+    ].join(';')
+  );
+
+  const csv = `\uFEFF${[header, ...lines].join('\n')}`;
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="finflux-extrato.csv"');
+  return res.send(csv);
 });
 
 // List transactions with filters (strictly isolated by req.user.id)

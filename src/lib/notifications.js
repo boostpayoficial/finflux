@@ -96,10 +96,62 @@ export function isNotificationSupported() {
   return typeof window !== 'undefined' && 'Notification' in window;
 }
 
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+/**
+ * Registers real background Web Push subscription (VAPID) with the Express backend.
+ * Works even when the app is closed and the phone is locked.
+ */
+export async function subscribeToWebPush() {
+  if (!isNotificationSupported() || Notification.permission !== 'granted') return false;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+
+  try {
+    const keyRes = await fetch('/api/push/public-key', { credentials: 'include', cache: 'no-store' });
+    if (!keyRes.ok) return false;
+    const { publicKey } = await keyRes.json();
+    if (!publicKey) return false;
+
+    const reg = await navigator.serviceWorker.ready;
+    let subscription = await reg.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    }
+
+    await fetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({ subscription }),
+    });
+    return true;
+  } catch (err) {
+    console.warn('[WebPush] Subscribe error:', err);
+    return false;
+  }
+}
+
 export async function requestNotificationPermission() {
   if (!isNotificationSupported()) return 'unsupported';
   try {
-    return await Notification.requestPermission();
+    const res = await Notification.requestPermission();
+    if (res === 'granted') {
+      await subscribeToWebPush();
+    }
+    return res;
   } catch {
     return 'denied';
   }
@@ -182,6 +234,11 @@ export function startPeriodicReminders(user) {
       checkDueSlot(mode);
     }
   };
+
+  // Ensure existing granted permissions are also synced to backend Web Push
+  if (user && Notification.permission === 'granted') {
+    subscribeToWebPush().catch(() => {});
+  }
 
   const initialTimer = setTimeout(tick, 4000);
   intervalId = setInterval(tick, 5 * 60 * 1000);

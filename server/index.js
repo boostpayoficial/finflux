@@ -8,8 +8,11 @@ import authRoutes from './routes/auth.js';
 import webhookRoutes from './routes/webhook.js';
 import transactionRoutes from './routes/transactions.js';
 import recurringRoutes from './routes/recurring.js';
+import budgetRoutes from './routes/budgets.js';
+import pushRoutes from './routes/push.js';
 import summaryRoutes from './routes/summaries.js';
 import adminRoutes from './routes/admin.js';
+import { startPushScheduler } from './push.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,13 +45,22 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// API Routes
+// Public app config (renewal checkout URL)
+app.get('/api/config', (_req, res) => {
+  res.json({
+    checkoutUrl: (process.env.CHECKOUT_URL || '').trim(),
+  });
+});
+
+// API Routes (specific routers BEFORE generic '/api' router!)
 app.use('/api/auth', authRoutes);
 app.use('/api/webhook', webhookRoutes);
-app.use('/api', transactionRoutes);
+app.use('/api/push', pushRoutes);
 app.use('/api/recurring', recurringRoutes);
+app.use('/api/budgets', budgetRoutes);
 app.use('/api/summaries', summaryRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api', transactionRoutes);
 
 // Serve static frontend build
 if (fs.existsSync(distDir)) {
@@ -82,4 +94,5 @@ app.get(/^(?!\/api\/).*/, (_req, res) => {
 const PORT = Number(process.env.PORT) || 80;
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`[FinFlux] Servidor rodando em http://0.0.0.0:${PORT}`);
+  startPushScheduler();
 });

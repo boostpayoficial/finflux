@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Search, Plus, Sparkles } from 'lucide-react';
+import { Search, Plus, Sparkles, Download } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import {
   EXPENSE_CATEGORIES,
@@ -55,13 +55,24 @@ export default function TransactionsView({
             {transactions.length} lançamentos encontrados
           </p>
         </div>
-        <button
-          onClick={() => onOpenManual('expense')}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-3 py-2 text-xs transition active:scale-95"
-        >
-          <Plus className="w-4 h-4" />
-          Manual
-        </button>
+        <div className="flex items-center gap-2">
+          <a
+            href="/api/transactions/export/csv"
+            download="finflux-extrato.csv"
+            className="inline-flex items-center gap-1 rounded-xl glass-card text-slate-200 hover:text-emerald-300 font-medium px-2.5 py-2 text-xs transition active:scale-95"
+            aria-label="Exportar CSV"
+          >
+            <Download className="w-3.5 h-3.5" />
+            CSV
+          </a>
+          <button
+            onClick={() => onOpenManual('expense')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-3 py-2 text-xs transition active:scale-95"
+          >
+            <Plus className="w-4 h-4" />
+            Manual
+          </button>
+        </div>
       </div>
 
       {/* Totals strip */}

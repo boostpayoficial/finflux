@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db.js';
 import { destroyAllUserSessions, hashPassword, requireAdmin } from '../auth.js';
+import { sendPushToUser } from '../push.js';
 import {
   calculateSubscriptionDates,
   normalizePeriod,
@@ -36,14 +37,39 @@ router.get('/users', (_req, res) => {
     ORDER BY u.role = 'admin' DESC, u.created_at DESC
   `).all();
 
+  const pushCountRow = db.prepare('SELECT COUNT(DISTINCT user_id) AS cnt FROM push_subscriptions').get();
+  const baseMonthlyPrice = Number(process.env.PLAN_MONTHLY_PRICE) || 49.9;
+  const mrr = users
+    .filter((u) => u.role !== 'admin' && u.subscription_status === 'active' && u.subscription_period !== 'lifetime')
+    .reduce((sum, u) => {
+      if (u.subscription_period === 'quarterly') return sum + baseMonthlyPrice * 0.9;
+      if (u.subscription_period === 'annual') return sum + baseMonthlyPrice * 0.8;
+      return sum + baseMonthlyPrice;
+    }, 0);
+
   const stats = {
     totalUsers: users.length,
     activeUsers: users.filter((u) => u.subscription_status === 'active').length,
+    expiredUsers: users.filter((u) => u.subscription_status !== 'active').length,
     lifetimeUsers: users.filter((u) => u.subscription_period === 'lifetime').length,
     pendingPasswordUsers: users.filter((u) => !u.has_password).length,
+    pushSubscribers: Number(pushCountRow?.cnt || 0),
+    estimatedMrr: Number(mrr.toFixed(2)),
   };
 
   return res.json({ users, stats });
+});
+
+// Send instant Web Push test notification to a user (defaults to current admin)
+router.post('/push-test', async (req, res) => {
+  const targetUserId = Number(req.body?.user_id) || req.user.id;
+  const result = await sendPushToUser(targetUserId, {
+    title: 'Teste de Push do FinFlux',
+    body: 'Notificações em segundo plano funcionando perfeitamente!',
+    tag: 'finflux-admin-test',
+    url: '/',
+  });
+  return res.json({ ok: true, ...result });
 });
 
 // Create new user (admin only). Password is optional — if empty, user defines it on first access.

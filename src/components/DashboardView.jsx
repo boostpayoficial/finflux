@@ -11,6 +11,7 @@ import {
   ArrowUpRight,
   Lock,
   Mic,
+  Flame,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -31,12 +32,14 @@ import {
   shiftMonth,
 } from '../lib/format.js';
 import { useAI } from '../context/AIContext.jsx';
+import BudgetsSection from './BudgetsSection.jsx';
 
 export default function DashboardView({
   month,
   onChangeMonth,
   data,
   loading,
+  refreshKey,
   onOpenVoice,
   onOpenManual,
   onGoToTransactions,
@@ -98,19 +101,27 @@ export default function DashboardView({
             <Wallet className="w-3.5 h-3.5" />
             Saldo disponível no mês
           </span>
-          {summary.monthlyIncome > 0 && (
-            <span
-              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                summary.savingsRate >= 20
-                  ? 'bg-emerald-500/20 text-emerald-300'
-                  : summary.savingsRate >= 0
-                  ? 'bg-amber-500/20 text-amber-300'
-                  : 'bg-red-500/20 text-red-300'
-              }`}
-            >
-              {summary.savingsRate >= 0 ? `Economia ${summary.savingsRate}%` : `Déficit ${Math.abs(summary.savingsRate)}%`}
-            </span>
-          )}
+          <div className="flex items-center gap-1.5">
+            {summary.streakDays > 0 && (
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-300">
+                <Flame className="w-3 h-3" />
+                {summary.streakDays}d
+              </span>
+            )}
+            {summary.monthlyIncome > 0 && (
+              <span
+                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                  summary.savingsRate >= 20
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : summary.savingsRate >= 0
+                    ? 'bg-amber-500/20 text-amber-300'
+                    : 'bg-red-500/20 text-red-300'
+                }`}
+              >
+                {summary.savingsRate >= 0 ? `Economia ${summary.savingsRate}%` : `Déficit ${Math.abs(summary.savingsRate)}%`}
+              </span>
+            )}
+          </div>
         </div>
 
         <p
@@ -155,9 +166,22 @@ export default function DashboardView({
             </p>
           </div>
           <div className="rounded-2xl bg-slate-950/50 border border-rose-500/15 px-3 py-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] text-rose-300/90">
-              <TrendingDown className="w-3.5 h-3.5" />
-              Gastos do mês
+            <div className="flex items-center justify-between gap-1 text-[11px] text-rose-300/90">
+              <span className="flex items-center gap-1">
+                <TrendingDown className="w-3.5 h-3.5" />
+                Gastos do mês
+              </span>
+              {summary.expenseDeltaPercent !== null && summary.expenseDeltaPercent !== undefined && (
+                <span
+                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                    summary.expenseDeltaPercent <= 0
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-rose-500/20 text-rose-300'
+                  }`}
+                >
+                  {summary.expenseDeltaPercent > 0 ? `+${summary.expenseDeltaPercent}%` : `${summary.expenseDeltaPercent}%`}
+                </span>
+              )}
             </div>
             <p className="text-sm font-bold text-white mt-0.5 tabular-nums">
               {formatBRL(summary.monthlyExpense)}
@@ -307,6 +331,9 @@ export default function DashboardView({
           </div>
         )}
       </div>
+
+      {/* Category Monthly Budgets / Goals */}
+      <BudgetsSection month={month} refreshKey={refreshKey} />
 
       {/* Daily Spending Trend */}
       {summary.monthlyExpense > 0 && (

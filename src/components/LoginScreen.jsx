@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ArrowRight, ArrowLeft, Lock, Mail, Eye, EyeOff, ShieldCheck, CheckCircle2, AlertCircle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowRight, ArrowLeft, Lock, Mail, Eye, EyeOff, ShieldCheck, CheckCircle2, AlertCircle, ExternalLink } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 
@@ -13,6 +13,17 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(authError || '');
+  const [isExpiredError, setIsExpiredError] = useState(Boolean(authError && /expirada|cancelada/i.test(authError)));
+  const [checkoutUrl, setCheckoutUrl] = useState('');
+
+  useEffect(() => {
+    fetch('/api/config', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((d) => {
+        if (d?.checkoutUrl) setCheckoutUrl(d.checkoutUrl);
+      })
+      .catch(() => {});
+  }, []);
 
   const handleCheckEmail = async (e) => {
     e.preventDefault();
@@ -40,6 +51,7 @@ export default function LoginScreen() {
       setConfirmPassword('');
     } catch (err) {
       setError(err.message || 'Não foi possível verificar o e-mail.');
+      setIsExpiredError(err.status === 403 || /expirada|cancelada/i.test(err.message || ''));
     } finally {
       setSubmitting(false);
     }
@@ -164,9 +176,22 @@ export default function LoginScreen() {
               </div>
 
               {error && (
-                <div className="flex items-start gap-2 rounded-2xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs text-red-300">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{error}</span>
+                <div className="space-y-2">
+                  <div className="flex items-start gap-2 rounded-2xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs text-red-300">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </div>
+                  {isExpiredError && checkoutUrl && (
+                    <a
+                      href={checkoutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full flex items-center justify-center gap-1.5 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2.5 text-xs transition"
+                    >
+                      Renovar meu plano
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
                 </div>
               )}
 
@@ -226,9 +251,22 @@ export default function LoginScreen() {
               </div>
 
               {error && (
-                <div className="flex items-start gap-2 rounded-2xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs text-red-300">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{error}</span>
+                <div className="space-y-2">
+                  <div className="flex items-start gap-2 rounded-2xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs text-red-300">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </div>
+                  {isExpiredError && checkoutUrl && (
+                    <a
+                      href={checkoutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full flex items-center justify-center gap-1.5 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2.5 text-xs transition"
+                    >
+                      Renovar meu plano
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
                 </div>
               )}
 
@@ -311,9 +349,22 @@ export default function LoginScreen() {
               </div>
 
               {error && (
-                <div className="flex items-start gap-2 rounded-2xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs text-red-300">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{error}</span>
+                <div className="space-y-2">
+                  <div className="flex items-start gap-2 rounded-2xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs text-red-300">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </div>
+                  {isExpiredError && checkoutUrl && (
+                    <a
+                      href={checkoutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full flex items-center justify-center gap-1.5 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2.5 text-xs transition"
+                    >
+                      Renovar meu plano
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
                 </div>
               )}
 

@@ -10,6 +10,15 @@
   "theme_color": "#090f1d",
   "lang": "pt-BR",
   "categories": ["finance", "productivity", "utilities"],
+  "shortcuts": [
+    {
+      "name": "Gravar gasto por áudio",
+      "short_name": "Gravar",
+      "description": "Abra direto no microfone para registrar gastos e entradas",
+      "url": "/?action=voice",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    }
+  ],
   "icons": [
     {
       "src": "/icon-192.png",

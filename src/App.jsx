@@ -50,6 +50,17 @@ function AuthenticatedApp() {
     loadDashboard();
   }, [loadDashboard, refreshKey]);
 
+  // Open Voice modal automatically when launched from app icon shortcut (/?action=voice)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('action') === 'voice') {
+      setVoiceOpen(true);
+      params.delete('action');
+      const qs = params.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+    }
+  }, []);
+
   const triggerRefresh = () => {
     setRefreshKey((k) => k + 1);
   };
@@ -121,6 +132,7 @@ function AuthenticatedApp() {
               onChangeMonth={setMonth}
               data={dashboardData}
               loading={loadingDash}
+              refreshKey={refreshKey}
               onOpenVoice={() => setVoiceOpen(true)}
               onOpenManual={openManual}
               onGoToTransactions={() => setActiveTab('transactions')}
