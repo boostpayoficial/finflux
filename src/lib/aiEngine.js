@@ -704,6 +704,48 @@ ${txLines || 'nenhum'}`;
   }
 
   const qLower = String(question || '').toLowerCase();
+
+  // Exact financial goal / daily budget calculation (100% precise math, <1ms, zero hallucination!)
+  const isGoalBudgetQuery =
+    /(m[eé]dia|limite|posso|devo|consigo|m[aá]ximo).*(di[aá]ri|por\s*dia|ao\s*dia)/.test(qLower) ||
+    /sobr(e|ar|a)\s*(?:r\$|us\$|\$|€)?\s*\d/.test(qLower) ||
+    /(guardar|poupar|economizar|meta\s*de)\s*(?:r\$|us\$|\$|€)?\s*\d/.test(qLower);
+
+  if (isGoalBudgetQuery) {
+    const targetMatch = qLower.match(/(?:sobr(?:e|ar|a)|guardar|poupar|economizar|meta\s*(?:de)?|reservar)\s*(?:r\$|us\$|\$|€)?\s*(\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+)/);
+    const targetSavings = targetMatch ? parseBRNumber(targetMatch[1]) : 0;
+
+    const now = new Date();
+    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    const todayDay = now.getDate();
+    const remainingDaysAfterToday = Math.max(daysInMonth - todayDay, 1);
+    const remainingDaysInclToday = Math.max(daysInMonth - todayDay + 1, 1);
+
+    if (totalIncome <= 0) {
+      return `Para calcular sua meta de **${formatBRL(targetSavings)}**, primeiro cadastre seus rendimentos do mês na aba **Rendas**. Até agora suas saídas somam **${formatBRL(totalExpense)}**.`;
+    }
+
+    const availableToSpend = balance - targetSavings;
+    const maxTotalExpense = totalIncome - targetSavings;
+    const fullMonthDailyAvg = maxTotalExpense / daysInMonth;
+
+    if (availableToSpend < 0) {
+      return `Atenção: com suas entradas de **${formatBRL(totalIncome)}** e gastos já realizados de **${formatBRL(totalExpense)}**, já faltam **${formatBRL(Math.abs(availableToSpend))}** para sobrar **${formatBRL(targetSavings)}** no fim do mês. Para atingir essa meta, seria necessário gerar uma renda extra de pelo menos **${formatBRL(Math.abs(availableToSpend))}** ou cortar gastos.`;
+    }
+
+    const dailyLimitAfterToday = availableToSpend / remainingDaysAfterToday;
+    const dailyLimitInclToday = availableToSpend / remainingDaysInclToday;
+
+    return [
+      `Para sobrar **${formatBRL(targetSavings)}** no final deste mês (${daysInMonth} dias):`,
+      `- **Renda do mês:** ${formatBRL(totalIncome)}`,
+      `- **Já gasto até hoje:** ${formatBRL(totalExpense)}`,
+      `- **Ainda pode gastar:** **${formatBRL(availableToSpend)}**`,
+      `- **Limite diário pelos próximos ${remainingDaysAfterToday} dias:** **${formatBRL(dailyLimitAfterToday)}/dia** *(ou ${formatBRL(dailyLimitInclToday)}/dia contando hoje)*`,
+      `- **Média máxima no mês inteiro:** ${formatBRL(fullMonthDailyAvg)}/dia (teto total de ${formatBRL(maxTotalExpense)})`,
+    ].join('\n');
+  }
+
   const isAdviceQuery = /dica|conselho|como\s+(?:posso\s+)?economiz|sugest|recomend|melhorar|estrat[eé]gia|analis|avali|resum/.test(qLower);
 
   if (!isAdviceQuery) {
