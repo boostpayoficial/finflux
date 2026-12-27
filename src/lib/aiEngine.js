@@ -650,6 +650,112 @@ export async function analyzeStatementPDF(pdfFile, onStage) {
 }
 
 /**
+ * Answers natural-language Portuguese questions about the user's real finances
+ * for any detected/selected period, running strictly inside the Web Worker.
+ */
+export async function askFinancialAssistant(question, stats, periodLabel) {
+  const {
+    totalIncome = 0,
+    totalExpense = 0,
+    balance = 0,
+    dailyAverageExpense = 0,
+    savingsRate = 0,
+    transactionCount = 0,
+    topCategories = [],
+    incomeCategories = [],
+    biggestExpense = null,
+    sampleTransactions = [],
+  } = stats || {};
+
+  const currencyMeta = getCurrencyMeta(getActiveCurrency());
+  const catsSummary =
+    topCategories
+      .slice(0, 6)
+      .map((c) => `${c.category}: ${formatBRL(c.total)} (${c.percent}%)`)
+      .join('; ') || 'nenhum gasto registrado';
+
+  const incSummary =
+    incomeCategories
+      .slice(0, 4)
+      .map((c) => `${c.category}: ${formatBRL(c.total)}`)
+      .join('; ') || 'nenhuma entrada';
+
+  const txLines = sampleTransactions
+    .slice(0, 12)
+    .map((t) => `${t.date} | ${t.type === 'income' ? 'Entrada' : 'Gasto'} | ${t.title} | ${t.category} | ${formatBRL(t.amount)}`)
+    .join('\n');
+
+  const dataContext = `Período analisado: ${periodLabel}
+Moeda: ${currencyMeta.code}
+Entradas totais: ${formatBRL(totalIncome)} (${incSummary})
+Saídas totais: ${formatBRL(totalExpense)}
+Saldo líquido: ${formatBRL(balance)}
+Média diária de gastos: ${formatBRL(dailyAverageExpense)}
+Taxa de economia: ${savingsRate}%
+Total de lançamentos: ${transactionCount}
+Gastos por categoria: ${catsSummary}
+Maior gasto: ${biggestExpense ? `${biggestExpense.title} (${formatBRL(biggestExpense.amount)} em ${formatShortDate(biggestExpense.date)})` : 'nenhum'}
+Exemplos de lançamentos:
+${txLines || 'nenhum'}`;
+
+  if (workerReady) {
+    try {
+      const reply = await callWorker(
+        'generate',
+        {
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Você é o assistente financeiro pessoal do FinFlux. Responda sempre em português do Brasil de forma clara, objetiva e amigável, usando APENAS os números fornecidos nos dados do usuário. Nunca invente valores.',
+            },
+            {
+              role: 'user',
+              content: `Dados financeiros reais do usuário:\n${dataContext}\n\nPergunta: ${question}`,
+            },
+          ],
+          maxNewTokens: 160,
+          doSample: true,
+          temperature: 0.25,
+          topP: 0.9,
+        },
+        35000
+      );
+
+      if (reply && reply.trim().length > 4) {
+        return reply.trim();
+      }
+    } catch (err) {
+      console.warn('[Assistant Chat] Fallback:', err);
+    }
+  }
+
+  // Grounded analytical fallback using exact period numbers
+  if (transactionCount === 0) {
+    return `No período **${periodLabel}** ainda não há lançamentos registrados. Suba uma foto de nota, extrato em PDF ou registre um gasto por áudio para começarmos a analisar!`;
+  }
+
+  const qLower = String(question || '').toLowerCase();
+  const matchedCat = topCategories.find((c) => qLower.includes(c.category.toLowerCase()));
+  if (matchedCat) {
+    return `Em **${periodLabel}**, você gastou **${formatBRL(matchedCat.total)}** na categoria **${matchedCat.category}**, o que representa **${matchedCat.percent}%** do total de saídas (${formatBRL(totalExpense)}).`;
+  }
+
+  if (/maior|mais caro|top/.test(qLower) && biggestExpense) {
+    return `Seu maior gasto em **${periodLabel}** foi **${biggestExpense.title}** no valor de **${formatBRL(biggestExpense.amount)}** (${formatShortDate(biggestExpense.date)}, categoria ${biggestExpense.category}).`;
+  }
+
+  if (/sobrou|saldo|econom/.test(qLower)) {
+    return `Em **${periodLabel}**, seu saldo líquido é de **${formatBRL(balance)}** (Entradas: ${formatBRL(totalIncome)} · Saídas: ${formatBRL(totalExpense)} · Economia: **${savingsRate}%**).`;
+  }
+
+  const topLine = topCategories[0]
+    ? `Sua maior categoria foi **${topCategories[0].category}** (${formatBRL(topCategories[0].total)}, ${topCategories[0].percent}%).`
+    : '';
+  return `Em **${periodLabel}**, você teve **${formatBRL(totalIncome)}** em entradas, **${formatBRL(totalExpense)}** em saídas e saldo de **${formatBRL(balance)}** (média de **${formatBRL(dailyAverageExpense)}/dia**). ${topLine}`;
+}
+
+/**
  * Generates a complete Portuguese financial summary inside the Web Worker.
  */
 export async function generateFinancialSummary(stats, periodLabel) {

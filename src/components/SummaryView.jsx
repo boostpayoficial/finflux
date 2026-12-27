@@ -1,10 +1,11 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Sparkles, Loader2, Calendar, Trash2, Lock } from 'lucide-react';
+import { Sparkles, Loader2, Calendar, Trash2, Lock, MessageSquare, FileBarChart2 } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { generateFinancialSummary } from '../lib/aiEngine.js';
 import { useAI } from '../context/AIContext.jsx';
 import { useConfirm } from '../context/ConfirmContext.jsx';
 import { formatShortDate, getTodayStr } from '../lib/format.js';
+import ChatView from './ChatView.jsx';
 
 function getPresetRange(preset) {
   const now = new Date();
@@ -80,6 +81,7 @@ function renderMarkdownLite(text) {
 export default function SummaryView() {
   const { isReady, progress } = useAI();
   const confirm = useConfirm();
+  const [subTab, setSubTab] = useState('chat'); // 'chat' | 'report'
   const [preset, setPreset] = useState('month');
   const [startDate, setStartDate] = useState(getPresetRange('month').start);
   const [endDate, setEndDate] = useState(getTodayStr());
@@ -163,15 +165,48 @@ export default function SummaryView() {
 
   return (
     <div className="space-y-4 px-4 pt-3 pb-nav max-w-lg mx-auto animate-fade-in-up">
-      <div>
-        <h2 className="text-lg font-bold text-white flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-emerald-400" />
-          Resumo Financeiro com IA
-        </h2>
-        <p className="text-xs text-slate-400 mt-0.5">
-          Análise completa do período que você escolher.
-        </p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-lg font-bold text-white flex items-center gap-2">
+            <Sparkles className="w-5 h-5 text-emerald-400" />
+            Assistente Financeiro
+          </h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Converse sobre seus dados ou gere relatórios por período.
+          </p>
+        </div>
       </div>
+
+      {/* Mode switcher: Chat | Relatório */}
+      <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-900 border border-slate-800">
+        <button
+          onClick={() => setSubTab('chat')}
+          className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold transition ${
+            subTab === 'chat'
+              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+          Chat IA
+        </button>
+        <button
+          onClick={() => setSubTab('report')}
+          className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold transition ${
+            subTab === 'report'
+              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <FileBarChart2 className="w-3.5 h-3.5" />
+          Relatório
+        </button>
+      </div>
+
+      {subTab === 'chat' ? (
+        <ChatView />
+      ) : (
+        <>
 
       {/* Period Selector */}
       <div className="glass-card rounded-3xl p-4 space-y-3">
@@ -304,6 +339,8 @@ export default function SummaryView() {
             </div>
           ))}
         </div>
+      )}
+        </>
       )}
     </div>
   );
