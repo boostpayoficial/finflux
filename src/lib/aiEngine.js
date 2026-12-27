@@ -1,20 +1,10 @@
 /**
- * Client-side Local AI Engine (100% LLM-First, Zero UI Freeze Architecture):
- * 1. Image preprocessing: 1800px plain grayscale (crisp thermal receipt text).
- * 2. OCR via Tesseract.js (por+eng, PSM 6) OR native PDF text extraction (pdfjs-dist).
- * 3. EVERY extracted document (single receipt, bank statement screenshot, or PDF statement)
- *    is processed by the local LLM (`onnx-community/Qwen2.5-0.5B-Instruct`, q4) inside a
- *    dedicated Web Worker (`aiWorker.js`, threads capped at max 2) to determine:
- *    - type (expense | income)
- *    - title (clean establishment / description)
- *    - amount (final total paid / transaction value, cents preserved)
- *    - category (strictly from the app's allowed categories)
- *    - date (YYYY-MM-DD) & time (HH:MM)
- *    - payment_method (pix | credit | debit | cash | transfer | boleto | other)
- * 4. Minimal deterministic validation is kept ONLY for format safety (e.g. "3965" -> "39.65",
- *    valid ISO dates, valid enum values) and timeout fallback if the worker fails.
+ * Client-side Local Vision-Language Model (VLM) Engine:
+ * Runs `HuggingFaceTB/SmolVLM-256M-Instruct` directly in a dedicated Web Worker (`aiWorker.js`).
+ * - Reads receipt/invoice/comprovante PIXELS directly (NO Tesseract OCR!)
+ * - Also enriches PDF bank statements (native text via pdfjs-dist) and generates financial summaries.
+ * - Zero images or financial text sent to external servers.
  */
-import { createWorker } from 'tesseract.js';
 import {
   parseBRNumber,
   parseReceiptOrStatementDeterministic,
@@ -30,7 +20,7 @@ import {
   getTodayStr,
 } from './format.js';
 
-export const MODEL_ID = 'onnx-community/Qwen2.5-0.5B-Instruct';
+export const MODEL_ID = 'HuggingFaceTB/SmolVLM-256M-Instruct';
 
 const ALLOWED_PAYMENTS = ['pix', 'credit', 'debit', 'cash', 'transfer', 'boleto', 'other'];
 
@@ -55,7 +45,7 @@ function getWorker() {
         const { resolve, reject } = pendingRequests.get(id);
         pendingRequests.delete(id);
         if (ok) resolve(text);
-        else reject(new Error(error || 'Erro na IA local'));
+        else reject(new Error(error || 'Erro na IA de visão local'));
       }
     };
     worker.onerror = (err) => {
@@ -68,13 +58,13 @@ function getWorker() {
   return worker;
 }
 
-function callWorker(type, payload, timeoutMs = 45000) {
+function callWorker(type, payload, timeoutMs = 120000) {
   return new Promise((resolve, reject) => {
     const id = ++msgCounter;
     const timer = setTimeout(() => {
       if (pendingRequests.has(id)) {
         pendingRequests.delete(id);
-        reject(new Error('Tempo limite da IA local excedido'));
+        reject(new Error('Tempo limite do modelo de visão excedido'));
       }
     }, timeoutMs);
 
@@ -96,12 +86,12 @@ function callWorker(type, payload, timeoutMs = 45000) {
 export async function initLocalLLM(onProgress) {
   if (onProgress) progressListeners.add(onProgress);
   if (workerReady) {
-    onProgress?.({ status: 'ready', progress: 100, loaded: 0, total: 0, stage: 'IA pronta no dispositivo' });
+    onProgress?.({ status: 'ready', progress: 100, loaded: 0, total: 0, stage: 'IA de Visão pronta no dispositivo' });
     return true;
   }
   if (initPromise) return initPromise;
 
-  initPromise = callWorker('init', {}, 10 * 60 * 1000)
+  initPromise = callWorker('init', {}, 15 * 60 * 1000)
     .then(() => {
       workerReady = true;
       return true;
@@ -112,137 +102,6 @@ export async function initLocalLLM(onProgress) {
     });
 
   return initPromise;
-}
-
-/**
- * Fast pure-JS local shadow removal (background division via integral image box blur).
- * Turns unevenly lit / shadowed thermal receipts into crisp black-on-white text
- * so Tesseract reads faded totals like "VALOR TOTAL R$ 124,28" with 100% accuracy.
- * Runs in ~40-80ms on browser canvas with zero external dependencies.
- */
-async function removeShadowsForOCR(file) {
-  if (typeof document === 'undefined' || !file) return file;
-  try {
-    const bitmap = await createImageBitmap(file);
-    const maxDim = 1600;
-    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-    const w = Math.max(1, Math.round(bitmap.width * scale));
-    const h = Math.max(1, Math.round(bitmap.height * scale));
-
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return file;
-
-    ctx.drawImage(bitmap, 0, 0, w, h);
-    bitmap.close?.();
-
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const data = imgData.data;
-    const total = w * h;
-
-    // 1. Grayscale array
-    const gray = new Uint8Array(total);
-    for (let i = 0; i < total; i++) {
-      const p = i * 4;
-      gray[i] = Math.round(0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]);
-    }
-
-    // 2. Integral image for O(1) local box-blur background estimation
-    const stride = w + 1;
-    const integral = new Float64Array(stride * (h + 1));
-    for (let y = 1; y <= h; y++) {
-      let rowSum = 0;
-      const rowOffset = (y - 1) * w;
-      const curRow = y * stride;
-      const prevRow = (y - 1) * stride;
-      for (let x = 1; x <= w; x++) {
-        rowSum += gray[rowOffset + x - 1];
-        integral[curRow + x] = integral[prevRow + x] + rowSum;
-      }
-    }
-
-    // 3. Divide each pixel by its local background luminance (radius ~3% of max dim)
-    const radius = Math.max(18, Math.round(Math.max(w, h) * 0.032));
-    const normalized = new Uint8Array(total);
-    let minV = 255;
-    let maxV = 0;
-
-    for (let y = 0; y < h; y++) {
-      const y0 = Math.max(0, y - radius);
-      const y1 = Math.min(h - 1, y + radius);
-      for (let x = 0; x < w; x++) {
-        const x0 = Math.max(0, x - radius);
-        const x1 = Math.min(w - 1, x + radius);
-        const area = (x1 - x0 + 1) * (y1 - y0 + 1);
-        const sum =
-          integral[(y1 + 1) * stride + (x1 + 1)] -
-          integral[y0 * stride + (x1 + 1)] -
-          integral[(y1 + 1) * stride + x0] +
-          integral[y0 * stride + x0];
-        const bg = Math.max(sum / area, 1);
-        const val = Math.min(255, Math.round((gray[y * w + x] / bg) * 235));
-        normalized[y * w + x] = val;
-        if (val < minV) minV = val;
-        if (val > maxV) maxV = val;
-      }
-    }
-
-    // 4. Gentle contrast stretch (clip extremes slightly to keep paper clean white)
-    const range = Math.max(1, maxV - minV);
-    for (let i = 0; i < total; i++) {
-      const stretched = Math.max(0, Math.min(255, Math.round(((normalized[i] - minV) / range) * 255)));
-      const p = i * 4;
-      data[p] = stretched;
-      data[p + 1] = stretched;
-      data[p + 2] = stretched;
-      data[p + 3] = 255;
-    }
-
-    ctx.putImageData(imgData, 0, 0);
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-    return blob || file;
-  } catch {
-    return file;
-  }
-}
-
-export async function runImageOCR(imageFileOrUrl, onStage) {
-  onStage?.('Removendo sombras da imagem...');
-  const cleanBlob = await removeShadowsForOCR(imageFileOrUrl);
-
-  onStage?.('Lendo texto da imagem...');
-  const ocrWorker = await createWorker(['por', 'eng'], 1, {
-    logger: (m) => {
-      if (m.status === 'recognizing text') {
-        onStage?.(`Reconhecendo texto (${Math.round((m.progress || 0) * 100)}%)...`);
-      } else if (m.status === 'loading language traineddata') {
-        onStage?.('Carregando dicionário português...');
-      }
-    },
-  });
-
-  try {
-    await ocrWorker.setParameters({ tessedit_pageseg_mode: '6' });
-    const { data } = await ocrWorker.recognize(cleanBlob);
-    let text = String(data?.text || '').trim();
-
-    // Quick sparse-text fallback if bottom total line looks incomplete
-    if (!/[vuw]a[l1i]or\s*tota[l1i].*\d+[.,]\d{2}|tota[l1i]\s*a\s*pagar.*\d+[.,]\d{2}/i.test(text)) {
-      onStage?.('Conferindo totais da nota...');
-      await ocrWorker.setParameters({ tessedit_pageseg_mode: '11' });
-      const sparse = await ocrWorker.recognize(cleanBlob);
-      const sparseText = String(sparse?.data?.text || '').trim();
-      if (sparseText) {
-        text = `${text}\n--- LEITURA COMPLEMENTAR ---\n${sparseText}`;
-      }
-    }
-
-    return text;
-  } finally {
-    await ocrWorker.terminate();
-  }
 }
 
 function normalizeCategory(rawCat, type) {
@@ -284,90 +143,89 @@ function safeExtractJSON(text) {
 }
 
 /**
- * Full LLM extraction for a single receipt/invoice/comprovante inside the Web Worker.
- * The LLM determines EVERY field from the raw OCR text.
+ * Analyzes a receipt / invoice / bank statement image DIRECTLY with the local VLM
+ * (`SmolVLM-256M-Instruct`) reading pixels — ZERO Tesseract OCR!
  */
-async function extractSingleReceiptWithLLM(ocrText, safetyFallback) {
-  if (!workerReady || !ocrText) return null;
+export async function analyzeReceiptImage(imageFile, onStage) {
+  if (!workerReady) {
+    throw new Error('Aguarde o modelo de visão local finalizar o download.');
+  }
+
+  onStage?.('IA de Visão analisando a foto...');
   const currencyMeta = getCurrencyMeta(getActiveCurrency());
   const expenseCats = EXPENSE_CATEGORIES.map((c) => c.id).join(', ');
   const incomeCats = INCOME_CATEGORIES.map((c) => c.id).join(', ');
 
-  // Keep header (establishment/date) + tail (totals/payment/time) on long receipts
-  const llmText =
-    ocrText.length > 2000
-      ? `${ocrText.slice(0, 750)}\n...\n${ocrText.slice(-1250)}`
-      : ocrText;
+  const systemPrompt = `Read this receipt, invoice, payment slip, or bank statement image carefully.
+Return ONLY a valid JSON array with each transaction found (1 object for a receipt, multiple objects for a bank statement).
+Format:
+[{"type":"expense","title":"store name","amount":76.00,"category":"Mercado","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"debit"}]
+Rules:
+- Currency: ${currencyMeta.code} (${currencyMeta.symbol}).
+- "amount" MUST be the FINAL TOTAL PAID (e.g. VALOR TOTAL / TOTAL A PAGAR / Cartao / Valor Pago), NOT an individual item price or quantity. Use decimal dot (e.g. 39.65, 124.28, 76.00).
+- "type": "expense" or "income".
+- "category" (exact Portuguese match): ${expenseCats} (or for income: ${incomeCats}).
+- "payment_method": pix, credit, debit, cash, transfer, boleto, or other.
+- If date is missing, use ${getTodayStr()}.
+Output ONLY the JSON array.`;
 
-  try {
-    const reply = await callWorker(
-      'generate',
-      {
-        messages: [
-          {
-            role: 'system',
-            content: `Você é um extrator financeiro preciso. Analise o texto da nota fiscal ou comprovante e responda SOMENTE um objeto JSON válido com:
-{"type":"expense"|"income","title":"nome do estabelecimento (se cortado, use Compra em <categoria>)","amount":numero_decimal_total_final_pago,"category":"categoria exata","date":"YYYY-MM-DD","time":"HH:MM","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}.
-REGRAS:
-- Moeda da conta: ${currencyMeta.label} (${currencyMeta.code}).
-- "amount" deve ser SEMPRE o VALOR TOTAL FINAL PAGO (NUNCA o preço de um item individual, troco ou qtd de itens). Use ponto decimal (ex: 39.65 e NUNCA 3965; 76.00; 124.28).
-- Categorias de expense: ${expenseCats}.
-- Categorias de income: ${incomeCats}.
-- Data atual de referência caso não conste na nota: ${getTodayStr()}.
-Responda SOMENTE o JSON.`,
-          },
-          {
-            role: 'user',
-            content: llmText,
-          },
-        ],
-        maxNewTokens: 160,
-        doSample: false,
-        temperature: 0.0,
-      },
-      35000
+  const rawReply = await callWorker(
+    'vision_generate',
+    {
+      imageBlob: imageFile,
+      systemPrompt,
+      userPrompt: 'Extract the final total paid, store name, category, date, time, and payment method as JSON.',
+      maxNewTokens: 220,
+    },
+    120000
+  );
+
+  const parsed = safeExtractJSON(rawReply);
+  const arr = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+
+  const items = arr
+    .map((obj) => {
+      if (!obj || typeof obj !== 'object') return null;
+      const type = obj.type === 'income' ? 'income' : 'expense';
+      const category = normalizeCategory(obj.category, type);
+      const rawAmount = parseBRNumber(obj.amount);
+      const amount = reconcileReceiptAmount(rawAmount, 0, rawReply);
+      const title = String(obj.title || '').trim().slice(0, 65) || `Compra em ${category}`;
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(obj.date || ''))
+        ? String(obj.date)
+        : getTodayStr();
+      const time = /^\d{2}:\d{2}/.test(String(obj.time || ''))
+        ? String(obj.time).slice(0, 5)
+        : '';
+      const payment_method = normalizePayment(obj.payment_method);
+
+      if (!amount || amount <= 0) return null;
+
+      return {
+        type,
+        title,
+        amount: Number(amount.toFixed(2)),
+        category,
+        date,
+        time,
+        payment_method,
+        source: arr.length > 1 ? 'statement_ai' : 'receipt_ai',
+        notes: 'Lido diretamente pela IA de Visão local (SmolVLM)',
+      };
+    })
+    .filter(Boolean);
+
+  if (!items.length) {
+    throw new Error(
+      `A IA de Visão não conseguiu estruturar um valor válido desta foto. Tente aproximar mais o texto ou confira a iluminação.`
     );
-
-    const parsed = safeExtractJSON(reply);
-    const obj = Array.isArray(parsed) ? parsed[0] : parsed;
-    if (!obj || typeof obj !== 'object') return null;
-
-    const type = obj.type === 'income' ? 'income' : 'expense';
-    const category = normalizeCategory(obj.category, type);
-    const amount = reconcileReceiptAmount(obj.amount, safetyFallback?.amount || 0, ocrText);
-    const rawTitle = String(obj.title || '').trim();
-    const title = rawTitle && rawTitle.length >= 2
-      ? rawTitle.slice(0, 65)
-      : safetyFallback?.title || `Compra em ${category}`;
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(obj.date || ''))
-      ? String(obj.date)
-      : safetyFallback?.date || getTodayStr();
-    const time = /^\d{2}:\d{2}/.test(String(obj.time || ''))
-      ? String(obj.time).slice(0, 5)
-      : safetyFallback?.time || '';
-    const payment_method = normalizePayment(obj.payment_method);
-
-    if (!amount || amount <= 0) return null;
-
-    return {
-      type,
-      title,
-      amount: Number(amount.toFixed(2)),
-      category,
-      date,
-      time,
-      payment_method,
-      source: 'receipt_ai',
-      notes: 'Extraído integralmente pela IA local',
-    };
-  } catch (err) {
-    console.warn('[AI Receipt LLM] Fallback:', err);
-    return null;
   }
+
+  return { ocrText: rawReply, items };
 }
 
 /**
- * Classifies & cleans a batch of bank statement lines using the local LLM in the Web Worker.
+ * Classifies & cleans a batch of bank statement lines using the local VLM in text mode.
  */
 async function enrichBatchWithLLM(items, onStage) {
   if (!workerReady || !items.length) return items;
@@ -395,23 +253,17 @@ async function enrichBatchWithLLM(items, onStage) {
         {
           messages: [
             {
-              role: 'system',
-              content: `Analise cada lançamento bancário (moeda ${currencyMeta.code}) e responda SOMENTE um array JSON com o mesmo índice "i":
-[{"i":0,"type":"expense"|"income","title":"nome limpo","category":"categoria exata","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}].
-Categorias expense: ${expenseCats}.
-Categorias income: ${incomeCats}.
-Responda SOMENTE o JSON.`,
-            },
-            {
               role: 'user',
-              content: JSON.stringify(batchPayload),
+              content: `Classify each bank transaction (currency ${currencyMeta.code}) and reply ONLY with a JSON array matching index "i":
+[{"i":0,"type":"expense"|"income","title":"clean name","category":"exact category","payment_method":"pix|credit|debit|cash|transfer|boleto|other"}].
+Expense categories: ${expenseCats}.
+Income categories: ${incomeCats}.
+Data: ${JSON.stringify(batchPayload)}`,
             },
           ],
-          maxNewTokens: 260,
-          doSample: false,
-          temperature: 0.0,
+          maxNewTokens: 220,
         },
-        35000
+        45000
       );
 
       const parsed = safeExtractJSON(reply);
@@ -435,7 +287,7 @@ Responda SOMENTE o JSON.`,
         }
       }
     } catch (err) {
-      console.warn(`[AI Batch ${start}-${end}] Mantido fallback:`, err);
+      console.warn(`[AI Batch ${start}-${end}] Fallback:`, err);
     }
   }
 
@@ -443,41 +295,7 @@ Responda SOMENTE o JSON.`,
 }
 
 /**
- * Full LLM-first receipt / bank statement image analyzer.
- */
-export async function analyzeReceiptImage(imageFile, onStage) {
-  const ocrText = await runImageOCR(imageFile, onStage);
-  if (!ocrText || ocrText.length < 4) {
-    throw new Error('Não foi possível ler texto nítido na imagem. Tente uma foto mais iluminada e focada.');
-  }
-
-  const safetyItems = parseReceiptOrStatementDeterministic(ocrText);
-
-  if (!workerReady) {
-    return { ocrText, items: safetyItems };
-  }
-
-  // Bank statement screenshot (multiple transactions)
-  if (safetyItems.length > 1) {
-    const enriched = await enrichBatchWithLLM(safetyItems, onStage);
-    return { ocrText, items: enriched };
-  }
-
-  // Single receipt / NFC-e / card slip / PIX receipt -> FULL LLM extraction!
-  onStage?.('Analisando todos os dados com IA local...');
-  const llmItem = await extractSingleReceiptWithLLM(ocrText, safetyItems[0]);
-
-  if (llmItem) {
-    return { ocrText, items: [llmItem] };
-  }
-
-  return { ocrText, items: safetyItems };
-}
-
-/**
- * Full LLM-first PDF bank statement & invoice analyzer.
- * Extracts selectable text via pdfjs-dist (up to 500 transactions), then enriches
- * every batch via the local LLM inside the Web Worker.
+ * Full PDF bank statement & invoice analyzer (native text via pdfjs-dist + LLM batch classification).
  */
 export async function analyzeStatementPDF(pdfFile, onStage) {
   const { extractTextFromPDF } = await import('./pdfExtractor.js');
@@ -561,24 +379,16 @@ export async function generateFinancialSummary(stats, periodLabel) {
         {
           messages: [
             {
-              role: 'system',
-              content:
-                `Consultor financeiro pessoal. A moeda da conta do usuário é ${currencyMeta.label} (${currencyMeta.code}). Responda em português em 2 parágrafos curtos com 2 dicas práticas, sem repetir tabelas.`,
-            },
-            {
               role: 'user',
-              content: `Período: ${periodLabel} (${days} dias). Moeda: ${currencyMeta.code}. Entradas: ${formatBRL(totalIncome)}. Saídas: ${formatBRL(totalExpense)}. Saldo: ${formatBRL(balance)}. Economia: ${savingsRate}%. Média diária: ${formatBRL(dailyAverageExpense)}. Top categorias: ${topCategories.slice(0, 3).map((c) => `${c.category} ${c.percent}%`).join(', ') || 'nenhuma'}.`,
+              content: `Aja como consultor financeiro pessoal. Moeda: ${currencyMeta.label} (${currencyMeta.code}). Escreva em português do Brasil em 2 parágrafos curtos com 2 dicas práticas (sem repetir tabelas) para: Período ${periodLabel} (${days} dias), Entradas ${formatBRL(totalIncome)}, Saídas ${formatBRL(totalExpense)}, Saldo ${formatBRL(balance)}, Economia ${savingsRate}%, Média diária ${formatBRL(dailyAverageExpense)}, Top categorias: ${topCategories.slice(0, 3).map((c) => `${c.category} ${c.percent}%`).join(', ') || 'nenhuma'}.`,
             },
           ],
           maxNewTokens: 130,
-          doSample: true,
-          temperature: 0.35,
-          topP: 0.9,
         },
-        30000
+        45000
       );
     } catch (err) {
-      console.warn('[AI Summary] Fallback analítico rápido:', err);
+      console.warn('[AI Summary] Fallback analítico:', err);
     }
   }
 
