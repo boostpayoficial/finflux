@@ -105,9 +105,15 @@ export default function LoginScreen() {
 
   return (
     <div className="min-h-screen w-full flex flex-col justify-between bg-[#090f1d] relative overflow-hidden px-5 pt-safe pb-safe">
-      {/* Background ambient glows */}
-      <div className="pointer-events-none fixed -top-32 -right-32 w-80 h-80 rounded-full bg-emerald-500/15 blur-3xl" />
-      <div className="pointer-events-none fixed -bottom-32 -left-32 w-80 h-80 rounded-full bg-teal-500/10 blur-3xl" />
+      {/* Background ambient glows (radial gradients — zero GPU blur cost!) */}
+      <div
+        className="pointer-events-none fixed -top-32 -right-32 w-80 h-80 rounded-full"
+        style={{ background: 'radial-gradient(circle, rgba(16,185,129,0.16) 0%, transparent 70%)' }}
+      />
+      <div
+        className="pointer-events-none fixed -bottom-32 -left-32 w-80 h-80 rounded-full"
+        style={{ background: 'radial-gradient(circle, rgba(20,184,166,0.12) 0%, transparent 70%)' }}
+      />
 
       <div className="flex-1 flex flex-col items-center justify-center w-full max-w-sm mx-auto py-8 relative z-10">
         {/* Logo & Brand */}

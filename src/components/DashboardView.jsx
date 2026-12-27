@@ -89,8 +89,11 @@ export default function DashboardView({
       </div>
 
       {/* Balance Hero Card */}
-      <div className="relative overflow-hidden rounded-3xl p-5 bg-gradient-to-br from-emerald-950/90 via-[#0f1d2e] to-slate-900 border border-emerald-500/25 shadow-2xl">
-        <div className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full bg-emerald-500/15 blur-2xl" />
+      <div className="relative overflow-hidden rounded-3xl p-5 bg-gradient-to-br from-emerald-950/90 via-[#0f1d2e] to-slate-900 border border-emerald-500/25 shadow-xl">
+        <div
+          className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full"
+          style={{ background: 'radial-gradient(circle, rgba(16,185,129,0.22) 0%, transparent 70%)' }}
+        />
 
         <div className="flex items-center justify-between mb-1">
           <span className="text-xs font-medium text-emerald-300/90 flex items-center gap-1.5">
@@ -259,6 +262,7 @@ export default function DashboardView({
                     innerRadius={48}
                     outerRadius={72}
                     paddingAngle={3}
+                    isAnimationActive={false}
                   >
                     {topCategories.map((entry) => {
                       const meta = getCategoryMeta(entry.category, 'expense');
@@ -343,7 +347,7 @@ export default function DashboardView({
                   itemStyle={{ color: '#34d399', fontWeight: 600 }}
                   labelStyle={{ color: '#94a3b8', fontWeight: 500 }}
                 />
-                <Bar dataKey="expense" fill="#10b981" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="expense" fill="#10b981" radius={[4, 4, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>

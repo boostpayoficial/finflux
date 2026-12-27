@@ -446,6 +446,16 @@ Responda SOMENTE o JSON.`,
 /**
  * Full LLM-first receipt / bank statement image analyzer.
  */
+async function ensureWorkerReady() {
+  if (workerReady) return true;
+  try {
+    await initLocalLLM();
+    return workerReady;
+  } catch {
+    return false;
+  }
+}
+
 export async function analyzeReceiptImage(imageFile, onStage) {
   const ocrText = await runImageOCR(imageFile, onStage);
   if (!ocrText || ocrText.length < 4) {
@@ -454,7 +464,8 @@ export async function analyzeReceiptImage(imageFile, onStage) {
 
   const safetyItems = parseReceiptOrStatementDeterministic(ocrText);
 
-  if (!workerReady) {
+  const ready = await ensureWorkerReady();
+  if (!ready) {
     return { ocrText, items: safetyItems };
   }
 
@@ -548,7 +559,8 @@ export async function analyzeVoiceTranscript(transcript) {
     notes: 'Registrado por áudio',
   };
 
-  if (!workerReady) return safetyItem;
+  const ready = await ensureWorkerReady();
+  if (!ready) return safetyItem;
 
   let resultItem = { ...safetyItem };
 
@@ -642,7 +654,8 @@ export async function analyzeStatementPDF(pdfFile, onStage) {
     throw new Error('Não encontramos transações com valores monetários neste PDF.');
   }
 
-  const enrichedItems = workerReady
+  const ready = await ensureWorkerReady();
+  const enrichedItems = ready
     ? await enrichBatchWithLLM(rawItems, onStage)
     : rawItems;
 
@@ -695,7 +708,8 @@ export async function generateFinancialSummary(stats, periodLabel) {
   }
 
   let aiCommentary = '';
-  if (workerReady) {
+  const ready = await ensureWorkerReady();
+  if (ready) {
     const currencyMeta = getCurrencyMeta(getActiveCurrency());
     try {
       aiCommentary = await callWorker(

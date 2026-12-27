@@ -30,12 +30,28 @@ export function AIProvider({ children, enabled = true }) {
       }
     })();
 
+    // If the model is already permanently cached on this device, mark the UI as ready
+    // immediately so we DON'T spin up the heavy WASM heap on Dashboard open (instant 60fps!).
+    // The worker loads lazily from disk cache only when the user opens Scan/Audio/Report.
+    if (alreadyCached) {
+      setState((prev) => ({
+        ...prev,
+        status: 'ready',
+        progress: 100,
+        loaded: 0,
+        total: 0,
+        error: null,
+        stage: 'Assistente pronto!',
+      }));
+      return;
+    }
+
     setState((prev) => ({
       ...prev,
-      status: alreadyCached ? 'loading' : 'downloading',
+      status: 'downloading',
       error: null,
-      stage: alreadyCached ? 'Abrindo assistente...' : 'Preparando seu assistente...',
-      progress: alreadyCached ? 60 : (prev.progress > 0 ? prev.progress : 2),
+      stage: 'Preparando seu assistente...',
+      progress: prev.progress > 0 ? prev.progress : 2,
     }));
 
     initLocalLLM((update) => {
