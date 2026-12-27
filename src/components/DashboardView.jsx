@@ -90,7 +90,7 @@ export default function DashboardView({
       </div>
 
       {/* Balance Hero Card */}
-      <div className="relative overflow-hidden rounded-3xl p-5 bg-gradient-to-br from-emerald-950/90 via-[#0f1d2e] to-slate-900 border border-emerald-500/25 shadow-xl">
+      <div data-tour="balance-card" className="relative overflow-hidden rounded-3xl p-5 bg-gradient-to-br from-emerald-950/90 via-[#0f1d2e] to-slate-900 border border-emerald-500/25 shadow-xl">
         <div
           className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full"
           style={{ background: 'radial-gradient(circle, rgba(16,185,129,0.22) 0%, transparent 70%)' }}
@@ -191,7 +191,7 @@ export default function DashboardView({
       </div>
 
       {/* Quick Actions */}
-      <div className="grid grid-cols-4 gap-2">
+      <div data-tour="quick-actions" className="grid grid-cols-4 gap-2">
         <button
           onClick={onOpenVoice}
           className={`flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl border transition active:scale-95 ${

@@ -19,9 +19,10 @@ import AdminPanel from './components/AdminPanel.jsx';
 import VoiceModal from './components/VoiceModal.jsx';
 import ManualEntryModal from './components/ManualEntryModal.jsx';
 import ProfileSheet from './components/ProfileSheet.jsx';
+import OnboardingTour from './components/OnboardingTour.jsx';
 
 function AuthenticatedApp() {
-  const { user } = useAuth();
+  const { user, updateUserState } = useAuth();
   const [activeTab, setActiveTab] = useState('dashboard');
   const [month, setMonth] = useState(getCurrentMonthKey());
   const [dashboardData, setDashboardData] = useState(null);
@@ -33,6 +34,7 @@ function AuthenticatedApp() {
   const [manualType, setManualType] = useState('expense');
   const [editingTx, setEditingTx] = useState(null);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(() => !user?.has_seen_onboarding);
 
   const loadDashboard = useCallback(async () => {
     setLoadingDash(true);
@@ -77,6 +79,21 @@ function AuthenticatedApp() {
     setManualOpen(true);
   };
 
+  const startTour = () => {
+    setActiveTab('dashboard');
+    setTimeout(() => setTourOpen(true), 120);
+  };
+
+  const completeTour = async () => {
+    setTourOpen(false);
+    if (!user?.has_seen_onboarding) {
+      try {
+        const res = await apiRequest('/api/auth/complete-onboarding', { method: 'POST' });
+        if (res?.user) updateUserState(res.user);
+      } catch {}
+    }
+  };
+
   const isAdmin = user?.role === 'admin';
 
   return (
@@ -108,6 +125,7 @@ function AuthenticatedApp() {
                 </button>
               )}
               <button
+                data-tour="profile-btn"
                 onClick={() => setProfileOpen(true)}
                 className="w-9 h-9 rounded-xl glass-card flex items-center justify-center text-slate-200 hover:text-emerald-300 transition"
                 aria-label="Minha conta"
@@ -163,7 +181,7 @@ function AuthenticatedApp() {
 
           {activeTab === 'summary' && <SummaryView />}
 
-          {activeTab === 'admin' && isAdmin && <AdminPanel />}
+          {activeTab === 'admin' && isAdmin && <AdminPanel onStartTour={startTour} />}
         </main>
 
         {/* Mobile Bottom Navigation Bar */}
@@ -194,8 +212,11 @@ function AuthenticatedApp() {
           onClose={() => setProfileOpen(false)}
           onGoToAdmin={() => setActiveTab('admin')}
           onGoToSummary={() => setActiveTab('summary')}
+          onStartTour={startTour}
           onProfileUpdated={triggerRefresh}
         />
+
+        <OnboardingTour isOpen={tourOpen} onComplete={completeTour} />
       </div>
     </AIProvider>
   );

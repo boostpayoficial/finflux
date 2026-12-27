@@ -12,12 +12,13 @@ import {
   RefreshCw,
   UserPlus,
   Bell,
+  Compass,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { useConfirm } from '../context/ConfirmContext.jsx';
 import { formatBRL, formatShortDate, getPeriodLabel, getStatusLabel } from '../lib/format.js';
 
-export default function AdminPanel() {
+export default function AdminPanel({ onStartTour }) {
   const confirm = useConfirm();
   const [tab, setTab] = useState('users'); // 'users' | 'webhooks'
   const [users, setUsers] = useState([]);
@@ -211,6 +212,16 @@ export default function AdminPanel() {
           <p className="text-xs text-slate-400">Gerencie assinantes, planos e webhooks</p>
         </div>
         <div className="flex items-center gap-2">
+          {onStartTour && (
+            <button
+              onClick={onStartTour}
+              className="inline-flex items-center gap-1 rounded-xl glass-card text-cyan-300 hover:text-cyan-200 px-2.5 py-2 text-xs font-medium transition active:scale-95"
+              title="Testar tutorial interativo"
+            >
+              <Compass className="w-3.5 h-3.5" />
+              Tutorial
+            </button>
+          )}
           <button
             onClick={openCreate}
             className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-3 py-2 text-xs transition active:scale-95"

@@ -69,7 +69,7 @@ export default function BudgetsSection({ month, refreshKey }) {
   };
 
   return (
-    <div className="glass-card rounded-3xl p-4 space-y-3">
+    <div data-tour="budgets-card" className="glass-card rounded-3xl p-4 space-y-3">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
           <Target className="w-4 h-4 text-emerald-400" />

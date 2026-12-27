@@ -158,6 +158,13 @@ export function initDatabase() {
     // Column already exists
   }
 
+  // Safe migration for onboarding tour status
+  try {
+    db.exec('ALTER TABLE users ADD COLUMN has_seen_onboarding INTEGER NOT NULL DEFAULT 0;');
+  } catch {
+    // Column already exists
+  }
+
   // Clean expired sessions on startup
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(new Date().toISOString());
 
@@ -223,6 +230,7 @@ export function sanitizePublicUser(row) {
     phone: row.phone,
     role: row.role,
     currency: ['BRL', 'USD', 'EUR'].includes(row.currency) ? row.currency : 'BRL',
+    has_seen_onboarding: Boolean(row.has_seen_onboarding),
     plan_name: row.plan_name,
     plan_sku: row.plan_sku,
     subscription_period: row.subscription_period,

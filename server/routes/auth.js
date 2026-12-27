@@ -183,4 +183,15 @@ router.put('/profile', (req, res) => {
   });
 });
 
+// Mark interactive onboarding tour as completed for the authenticated user
+router.post('/complete-onboarding', (req, res) => {
+  const user = getSessionUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'Não autenticado.' });
+  }
+  db.prepare("UPDATE users SET has_seen_onboarding = 1, updated_at = datetime('now') WHERE id = ?").run(user.id);
+  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+  return res.json({ ok: true, user: sanitizePublicUser(updated) });
+});
+
 export default router;

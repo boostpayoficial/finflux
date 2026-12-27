@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { X, LogOut, Shield, Sparkles, CheckCircle2, Calendar, CreditCard, Coins, Save } from 'lucide-react';
+import { X, LogOut, Shield, Sparkles, CheckCircle2, Calendar, CreditCard, Coins, Save, Compass } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useAI } from '../context/AIContext.jsx';
 import { apiRequest } from '../lib/api.js';
 import { CURRENCIES, formatShortDate, getPeriodLabel, getStatusLabel } from '../lib/format.js';
 
-export default function ProfileSheet({ isOpen, onClose, onGoToAdmin, onGoToSummary, onProfileUpdated }) {
+export default function ProfileSheet({ isOpen, onClose, onGoToAdmin, onGoToSummary, onStartTour, onProfileUpdated }) {
   const { user, logout, updateUserState } = useAuth();
   const { isReady, progress } = useAI();
 
@@ -194,6 +194,19 @@ export default function ProfileSheet({ isOpen, onClose, onGoToAdmin, onGoToSumma
             <Sparkles className="w-4 h-4 text-emerald-400" />
             Resumo Financeiro com IA
           </button>
+
+          {onStartTour && (
+            <button
+              onClick={() => {
+                onClose();
+                onStartTour();
+              }}
+              className="w-full flex items-center gap-2.5 rounded-2xl bg-slate-800/80 hover:bg-slate-800 px-4 py-3 text-xs font-medium text-cyan-300 transition"
+            >
+              <Compass className="w-4 h-4" />
+              Rever tutorial do app
+            </button>
+          )}
 
           {user.role === 'admin' && (
             <button

@@ -22,7 +22,7 @@ export default function MobileNavBar({ activeTab, onChangeTab, onOpenVoice, isAd
           const Icon = item.icon;
           if (item.isCenter) {
             return (
-              <div key={item.id} className="flex flex-col items-center -mt-6">
+              <div key={item.id} data-tour="nav-voice" className="flex flex-col items-center -mt-6">
                 <button
                   onClick={onOpenVoice}
                   aria-label="Registrar gasto ou entrada por áudio"
@@ -52,6 +52,7 @@ export default function MobileNavBar({ activeTab, onChangeTab, onOpenVoice, isAd
           return (
             <button
               key={item.id}
+              data-tour={`nav-${item.id}`}
               onClick={() => onChangeTab(item.id)}
               className={`flex flex-col items-center justify-center py-1 rounded-xl transition active:scale-95 ${
                 isActive ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
