@@ -177,7 +177,7 @@ export async function sendNotification(title, body, tag = 'finflux-reminder') {
           body,
           tag,
           icon: '/icon-192.png',
-          badge: '/icon-192.png',
+          badge: '/badge-96.png',
           renotify: true,
         });
         return true;

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'finflux-shell-v1';
+const CACHE_NAME = 'finflux-shell-v2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -6,6 +6,7 @@ const SHELL_ASSETS = [
   '/logo.webp',
   '/icon-192.png',
   '/icon-512.png',
+  '/badge-96.png',
 ];
 
 self.addEventListener('install', (event) => {
@@ -95,7 +96,7 @@ self.addEventListener('push', (event) => {
       body: payload.body,
       tag: payload.tag || 'finflux-push',
       icon: '/icon-192.png',
-      badge: '/icon-192.png',
+      badge: '/badge-96.png',
       renotify: true,
       data: { url: payload.url || '/' },
     })
@@ -129,7 +130,7 @@ self.addEventListener('message', (event) => {
       body,
       tag: tag || 'finflux-reminder',
       icon: '/icon-192.png',
-      badge: '/icon-192.png',
+      badge: '/badge-96.png',
       renotify: true,
     }).catch(() => {});
   }
